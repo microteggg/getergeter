@@ -841,6 +841,10 @@
       <div class="srow"><span>XAUUSD M5 tiap ${fx_.interval_min || "-"} mnt (normal ${fx_.fast_min}/${fx_.slow_min})</span><span>terakhir ${wib(fx_.fetch_ts)} · next ±${wib(fx_.next_ts)}</span></div>
       <div class="muted" style="margin-top:6px">Kuota bulan ini: <b>${fx_.req_month} / ${fx_.quota}</b> (${pct.toFixed(1)}%) · proyeksi akhir bulan ±${fx_.projected_month}${fx_.throttled ? " · ⚠️ diperlambat" : ""}</div>
       <div class="bar"><div style="width:${pct}%;background:${pct > 85 ? "var(--dn)" : pct > 65 ? "var(--org)" : "var(--acc)"}"></div></div></div>` : ""}
+      ${(((st.sources || {}).twelvedata || {}).symbols || []).length ? (() => { const td = st.sources.twelvedata, tp = Math.min(100, 100 * (td.used_today || 0) / (td.daily_limit || 800)); return `<div><div class="srow"><span>Twelve Data (forex)</span><span>${td.market_closed ? "💤 Pasar tutup" : !td.key_set ? "⚠️ Key kosong" : td.ok ? "🟢 Connected" : "🔴 Error"}</span></div>
+      <div class="srow"><span>${esc(td.symbols.join(", "))} M5 tiap ${td.interval_min} mnt</span><span>run ini ${td.calls_this_run} kredit</span></div>
+      <div class="muted" style="margin-top:6px">Kredit hari ini (UTC): <b>${td.used_today} / ${td.daily_limit}</b> · anggaran engine ${td.daily_budget} · maks ${td.per_minute_limit}/menit</div>
+      <div class="bar"><div style="width:${tp}%;background:${tp > 85 ? "var(--dn)" : tp > 65 ? "var(--org)" : "var(--acc)"}"></div></div></div>`; })() : ""}
       ${cr.symbols.length ? `<div><div class="srow"><span>Binance (crypto)</span><span>${cr.ok ? "🟢 Connected" : "🔴 Error"}</span></div>
       <div class="srow"><span>${cr.symbols.length} pair · M1 tiap ${cr.interval_min} mnt</span><span>next ±${wib(cr.next_ts)}</span></div>
       <div class="srow"><span>Host</span><span>${esc((cr.host || "-").replace("https://", ""))}</span></div>
@@ -893,7 +897,7 @@
       const meta = p.smc_canonical || {}, pr = meta.prompt || {};
       $("p-decision").innerHTML = `<h3>Analisis ${esc(S.pair)} (${st.strategy.bias} → ${st.strategy.setup} → ${st.strategy.confirm})</h3>
         <div class="big">${fx(p.price, d)} ${sig("ANALYSIS")}</div>
-        <div class="muted">${p.market === "crypto" ? "Binance" : "RealMarketAPI"} · fakta mekanis smc-prompt canonical · ${wib(p.last_ts, "full")}</div>
+        <div class="muted">${p.market === "crypto" ? "Binance" : (((st.sources || {}).twelvedata || {}).symbols || []).includes(S.pair) ? "Twelve Data" : "RealMarketAPI"} · fakta mekanis smc-prompt canonical · ${wib(p.last_ts, "full")}</div>
         <div class="reason">Tidak ada keputusan BUY/SELL otomatis. ${pr.ready ? "Prompt canonical siap diperiksa." : "Prompt menunggu data HTF/MTF/LTF cukup."}</div>`;
     } else if (MONITOR()) {
       const mtf = (st.monitor || {}).tf || "M15", active = p.tf[S.tf] || {};
