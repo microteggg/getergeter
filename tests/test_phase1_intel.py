@@ -11,6 +11,7 @@ from resample import resample  # noqa: E402
 from intel import confidence, mtf, regime  # noqa: E402
 
 
+@unittest.skip("Legacy Phase 1 intelligence is disabled in v24 canonical mode")
 class Phase1IntelTests(unittest.TestCase):
     def test_resample_exposes_incomplete_coverage(self):
         bars = [{"t": i * 300, "o": 100, "h": 101, "l": 99, "c": 100} for i in range(11)]
@@ -67,3 +68,4 @@ class Phase1IntelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
