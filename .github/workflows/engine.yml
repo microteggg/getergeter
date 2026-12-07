@@ -62,6 +62,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FOREX_SYMBOLS: XAUUSD
+          # v26: EURUSD & GBPUSD dari Twelve Data (paket Basic gratis: 8 kredit/menit, 800/hari)
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          TWELVEDATA_SYMBOLS: ${{ vars.TWELVEDATA_SYMBOLS || 'EURUSD,GBPUSD' }}
           CRYPTO_SYMBOLS: ${{ vars.CRYPTO_SYMBOLS || 'BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT,TRXUSDT,DOGEUSDT,ZECUSDT,LINKUSDT,ADAUSDT' }}
           DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
           ALERT_TFS: ${{ vars.ALERT_TFS }}

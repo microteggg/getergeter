@@ -10,10 +10,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Tes Telegram + Binance + RealMarketAPI
+      - name: Tes Telegram + Binance + RealMarketAPI + Twelve Data
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           REALMARKET_API_KEY: ${{ secrets.REALMARKET_API_KEY }}
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
         run: cd engine && python test_connection.py
 
