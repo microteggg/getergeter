@@ -19,6 +19,14 @@
  *   Alur tiap 5 menit: baca umur state.json -> bila >= DISPATCH_AFTER_MIN dan tidak ada run yang sedang
  *   berjalan/antre -> workflow_dispatch engine.yml (workflow yang ter-disable otomatis di-enable dulu).
  *   Bila umur data >= 30 menit -> kirim peringatan Telegram (maks ±1x per jam).
+ *
+ * v25 – ANALISIS AI (TERKUNCI sampai AI_ENABLED = true). Variables and Secrets TAMBAHAN di Worker:
+ *   AI_ENABLED         (Text)    false (bawaan). Ubah ke true untuk mengaktifkan, tanpa mengubah kode
+ *   AI_ALLOWED_ORIGIN  (Text)    origin dashboard TANPA path, mis. https://microteggg.github.io
+ *   GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY (Secret)  key AI gratis
+ *   GEMINI_MODEL / GROQ_MODEL / OPENROUTER_MODEL (Text, opsional)  ganti model tanpa ubah kode
+ *   (v26: rute AI tidak membaca state.json -> hemat CPU paket Free 10 ms)
+ *   AI_MIN_INTERVAL_S (120) · AI_HOURLY_LIMIT (20) · AI_TIMEOUT_MS · AI_MAX_PROMPT_CHARS · AI_ORDER (opsional)
  */
 const TG = (env, m) => `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${m}`;
 const TFS = ["M1", "M5", "M15", "H1", "H4", "D", "W"];
@@ -140,12 +148,125 @@ async function watchdog(env) {
   return out;
 }
 
+// ======================= v25: ANALISIS AI (Gemini -> Groq -> OpenRouter) =======================
+// TERKUNCI: tidak ada request AI sama sekali sampai Variable Worker AI_ENABLED = true.
+// Rute baru (tidak bentrok dengan /telegram, /setup, /watchdog):
+//   GET  /api/ai/status   -> {enabled, providers}
+//   POST /api/ai/analyze  -> body {"symbol":"BTCUSDT"}; Worker mengambil prompt dari GitHub Pages
+//                            (data/prompts/{SYMBOL}.md) sehingga pengunjung TIDAK bisa mengirim teks bebas.
+// Batas pemakaian disimpan di memori isolate Worker (upaya terbaik, bukan jaminan mutlak).
+const AI_DEFAULTS = {
+  ORDER: "gemini,groq,openrouter", GEMINI_MODEL: "gemini-2.5-flash", GROQ_MODEL: "openai/gpt-oss-120b",
+  OPENROUTER_MODEL: "openrouter/free", TIMEOUT_MS: 30000, MAX_PROMPT_CHARS: 150000, MAX_OUTPUT_TOKENS: 4000,
+  MIN_INTERVAL_S: 120, HOURLY_LIMIT: 20,
+};
+const AI_SYSTEM =
+  "Kamu analis SMC/ICT. Gunakan HANYA fakta pada pesan pengguna; jangan mengarang level, harga, atau data. " +
+  "Ikuti format dan aturan di dalam pesan. Jawab dalam bahasa Indonesia. Ini analisis edukatif, bukan nasihat keuangan.";
+const aiMem = { cache: new Map(), last: new Map(), hits: [] };
+const aiNum = (env, k, d, zeroOk) => { const raw = env[k]; const n = raw === undefined || raw === "" ? NaN : Number(raw); return Number.isFinite(n) && (zeroOk ? n >= 0 : n > 0) ? n : d; };
+const aiCfg = (env, k) => (env[k] && String(env[k]).trim()) || AI_DEFAULTS[k.replace(/^AI_/, "")];
+const aiEnabled = (env) => String(env.AI_ENABLED || "false").trim().toLowerCase() === "true";
+const aiKey = (env, p) => ({ gemini: env.GEMINI_API_KEY, groq: env.GROQ_API_KEY, openrouter: env.OPENROUTER_API_KEY })[p] || "";
+const aiOrder = (env) => {
+  const raw = String(aiCfg(env, "AI_ORDER")).toLowerCase().split(",").map((s) => s.trim());
+  return raw.filter((p, i) => ["gemini", "groq", "openrouter"].includes(p) && raw.indexOf(p) === i);
+};
+function aiCors(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = String(env.AI_ALLOWED_ORIGIN || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+  const ok = allowed.length > 0 && allowed.includes(origin);
+  return { ok, configured: allowed.length > 0,
+    headers: { "Access-Control-Allow-Origin": ok ? origin : (allowed[0] || "*"), "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+               "Access-Control-Allow-Headers": "Content-Type", "Vary": "Origin" } };
+}
+const aiJson = (obj, status, headers) => new Response(JSON.stringify(obj), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+async function aiFetch(url, init, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { ...init, signal: ctl.signal }); } finally { clearTimeout(t); }
+}
+async function aiGemini(env, prompt, ms, maxTok) {
+  const model = aiCfg(env, "GEMINI_MODEL");
+  const r = await aiFetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: AI_SYSTEM }] }, contents: [{ role: "user", parts: [{ text: prompt }] }],
+                           generationConfig: { temperature: 0.2, maxOutputTokens: maxTok } }) }, ms);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  return { text: ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((x) => x.text || "").join("").trim(), model };
+}
+async function aiOpenAI(url, key, model, prompt, ms, maxTok, extra) {
+  const r = await aiFetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...(extra || {}) },
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: maxTok, messages: [{ role: "system", content: AI_SYSTEM }, { role: "user", content: prompt }] }) }, ms);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  return { text: String((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim(), model };
+}
+function aiCall(p, env, prompt, ms, maxTok) {
+  if (p === "gemini") return aiGemini(env, prompt, ms, maxTok);
+  if (p === "groq") return aiOpenAI("https://api.groq.com/openai/v1/chat/completions", env.GROQ_API_KEY, aiCfg(env, "GROQ_MODEL"), prompt, ms, maxTok);
+  return aiOpenAI("https://openrouter.ai/api/v1/chat/completions", env.OPENROUTER_API_KEY, aiCfg(env, "OPENROUTER_MODEL"), prompt, ms, maxTok,
+    { "HTTP-Referer": env.AI_SITE_URL || "https://github.io", "X-Title": "getergeter SMC" });
+}
+// Failover berurutan. Pesan error tidak pernah memuat API key.
+async function aiAnalyze(env, prompt) {
+  const ms = aiNum(env, "AI_TIMEOUT_MS", AI_DEFAULTS.TIMEOUT_MS), maxTok = aiNum(env, "AI_MAX_OUTPUT_TOKENS", AI_DEFAULTS.MAX_OUTPUT_TOKENS), tried = [];
+  for (const p of aiOrder(env)) {
+    if (!aiKey(env, p)) { tried.push({ provider: p, ok: false, error: "key belum diisi" }); continue; }
+    try {
+      const o = await aiCall(p, env, prompt, ms, maxTok);
+      if (!o.text) throw new Error("jawaban kosong");
+      tried.push({ provider: p, ok: true });
+      return { ok: true, provider: p, model: o.model, text: o.text, tried };
+    } catch (e) {
+      tried.push({ provider: p, ok: false, error: e && e.name === "AbortError" ? "timeout" : String((e && e.message) || e).slice(0, 60) });
+    }
+  }
+  return { ok: false, error: "Semua AI gagal atau belum dikonfigurasi. Gunakan tombol Salin Prompt.", tried };
+}
+async function aiRoute(request, env, url) {
+  if (!url.pathname.startsWith("/api/ai/")) return null;
+  const cors = aiCors(request, env);
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
+  if (url.pathname === "/api/ai/status" && request.method === "GET")
+    return aiJson({ ok: true, enabled: aiEnabled(env), providers: Object.fromEntries(aiOrder(env).map((p) => [p, !!aiKey(env, p)])) }, 200, cors.headers);
+  if (url.pathname !== "/api/ai/analyze" || request.method !== "POST") return aiJson({ ok: false, error: "endpoint tidak ditemukan" }, 404, cors.headers);
+  if (!aiEnabled(env)) return aiJson({ ok: false, locked: true, error: "Fitur AI masih dikunci (AI_ENABLED bukan true)." }, 403, cors.headers);
+  if (!cors.configured) return aiJson({ ok: false, error: "AI_ALLOWED_ORIGIN belum diisi di Worker." }, 403, cors.headers);
+  if (!cors.ok) return aiJson({ ok: false, error: "origin tidak diizinkan" }, 403, cors.headers);
+  let body = {}; try { body = await request.json(); } catch (e) { /* kosong */ }
+  const sym = String((body && body.symbol) || "").toUpperCase();
+  if (!/^[A-Z0-9]{3,20}$/.test(sym)) return aiJson({ ok: false, error: "symbol tidak valid" }, 400, cors.headers);
+  // v26: TIDAK mem-parse state.json (±1 MB) agar muat batas CPU 10 ms paket Free; prompt diambil langsung.
+  const now = Date.now();
+  const pr = await fetch(`${base(env)}/data/prompts/${sym}.md?t=${Math.floor(now / 60000)}`).catch(() => null);
+  if (!pr || !pr.ok) return aiJson({ ok: false, error: `Prompt ${sym} belum siap / tidak ada di dashboard.` }, 404, cors.headers);
+  const prompt = (await pr.text()).trim(), maxChars = aiNum(env, "AI_MAX_PROMPT_CHARS", AI_DEFAULTS.MAX_PROMPT_CHARS);
+  if (!prompt) return aiJson({ ok: false, error: "prompt kosong" }, 404, cors.headers);
+  if (prompt.length > maxChars) return aiJson({ ok: false, error: `Prompt terlalu panjang (${prompt.length} > ${maxChars} karakter).` }, 413, cors.headers);
+  const dig = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt)));
+  const ckey = sym + ":" + Array.from(dig.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""), hit = aiMem.cache.get(ckey);
+  if (hit) return aiJson({ ...hit, cached: true }, 200, cors.headers);                      // prompt sama = jawaban sama, gratis
+  const minMs = aiNum(env, "AI_MIN_INTERVAL_S", AI_DEFAULTS.MIN_INTERVAL_S, true) * 1000, lastT = aiMem.last.get(sym) || 0;
+  if (now - lastT < minMs) return aiJson({ ok: false, error: `Tunggu ${Math.ceil((minMs - (now - lastT)) / 1000)} detik sebelum analisis ${sym} berikutnya.` }, 429, cors.headers);
+  aiMem.hits = aiMem.hits.filter((t) => now - t < 3600000);
+  const hourly = aiNum(env, "AI_HOURLY_LIMIT", AI_DEFAULTS.HOURLY_LIMIT);
+  if (aiMem.hits.length >= hourly) return aiJson({ ok: false, error: `Batas ${hourly} analisis AI per jam tercapai. Gunakan tombol Salin Prompt.` }, 429, cors.headers);
+  aiMem.last.set(sym, now); aiMem.hits.push(now);                                          // dihitung sebelum memanggil AI agar kuota terlindungi
+  const res = await aiAnalyze(env, prompt);
+  if (res.ok) { aiMem.cache.set(ckey, res); if (aiMem.cache.size > 24) aiMem.cache.delete(aiMem.cache.keys().next().value); }
+  return aiJson(res, res.ok ? 200 : 502, cors.headers);
+}
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(watchdog(env));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    const aiRes = await aiRoute(request, env, url);          // v25: /api/ai/* (terkunci bila AI_ENABLED != true)
+    if (aiRes) return aiRes;
     if (request.method === "GET" && url.pathname === "/watchdog") {             // tes manual: /watchdog?key=SETUP_KEY
       if (!env.SETUP_KEY || url.searchParams.get("key") !== env.SETUP_KEY) return new Response("forbidden", { status: 403 });
       return new Response(JSON.stringify(await watchdog(env), null, 2), { headers: { "content-type": "application/json" } });
