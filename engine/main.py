@@ -31,7 +31,7 @@ import telegram_notify
 from analysis import analyze_tf, overall
 from binance import Binance
 from charts import render
-from data_source import fetch_candles, fetch_history
+from data_source import fetch_candles, fetch_history, fetch_twelvedata
 from intel import build as build_intelligence
 from journal import Journal, stats
 from orderflow import book_metrics, flow_summary, trade_metrics
@@ -69,11 +69,13 @@ def rnd(b, d):
 
 
 class Engine:
-    def __init__(self, store_dir, site_dir, now=None, fetch=None, binance=None, fetch_hist=None):
+    def __init__(self, store_dir, site_dir, now=None, fetch=None, binance=None, fetch_hist=None, fetch_td=None):
         self.store, self.site = store_dir, site_dir
         self.now = int(now or time.time())
         self.fetch = fetch or fetch_candles
         self.fetch_hist = fetch_hist or fetch_history
+        self.fetch_td = fetch_td or fetch_twelvedata
+        self.td_run_calls = 0
         self.p = jload(os.path.join(store_dir, "private_state.json"), {})
         for k, v in (("sent", []), ("init", {}), ("bootstrap", {}), ("req", {}), ("fail", {}),
                      ("book_hist", {}), ("rendered", {}), ("tg_queue", []), ("tg_log", []), ("runs", [])):
@@ -160,6 +162,95 @@ class Engine:
         for tf in ("M15", "H1", "H4", "D", "W"):
             stores[tf] = upsert(stores[tf], resample(stores["M5"], tf, "forex"), first)
         return len(rows)
+
+    # ---------- FOREX via Twelve Data (EURUSD, GBPUSD) – v26 ----------
+    def td_day(self):
+        return datetime.fromtimestamp(self.now, timezone.utc).strftime("%Y-%m-%d")
+
+    def td_used_today(self):
+        return (self.p.get("td_req") or {}).get(self.td_day(), 0)
+
+    def td_call(self, sym, interval, size, end_date=None):
+        """1 panggilan = 1 kredit. Dicatat SEBELUM memanggil (dihitung konservatif, termasuk yang gagal)."""
+        self.p["td_req"] = {self.td_day(): self.td_used_today() + 1}      # hanya hari ini yang disimpan
+        self.td_run_calls += 1
+        time.sleep(float(os.getenv("TD_SLEEP_SEC", "0.4")))
+        return self.fetch_td(sym, interval, size, end_date)
+
+    def td_credits_ok(self, need):
+        """True bila kredit harian (anggaran TD_DAILY_BUDGET) & per-run (TD_RUN_CAP) masih cukup."""
+        return (self.td_used_today() + need <= config.TD_DAILY_BUDGET and
+                self.td_run_calls + need <= config.TD_RUN_CAP)
+
+    def td_due(self, sym):
+        last = (self.p.get("td_last") or {}).get(sym, 0)
+        return self.now - last >= config.TD_INTERVAL_MIN * 60 - config.FETCH_TOLERANCE_SEC
+
+    def td_fetch(self, sym, stores):
+        if not config.TWELVEDATA_API_KEY:
+            self.fail(sym, "TWELVEDATA_API_KEY belum diisi")
+            return 0
+        boot = self.p.setdefault("td_boot", {})
+        first_time = not boot.get(sym)
+        need = 1 + config.TD_BOOT_H1_PAGES if first_time else 1
+        if not self.td_credits_ok(need):
+            msg = (f"Twelve Data: kredit {'harian' if self.td_used_today() + need > config.TD_DAILY_BUDGET else 'run ini'} "
+                   f"tidak cukup untuk {sym} (terpakai {self.td_used_today()}/{config.TD_DAILY_BUDGET} hari ini) – ditunda.")
+            if self.td_used_today() + need > config.TD_DAILY_BUDGET:
+                self.warnings.append(msg)
+            return 0
+        self.p.setdefault("td_last", {})[sym] = self.now
+        if first_time:
+            return self.td_bootstrap(sym, stores)
+        last = stores["M5"][-1]["t"] if stores["M5"] else 0
+        size = min(5000, max(12, (self.now - last) // 300 + 3)) if last else config.TD_BOOT_M5
+        rows, err, code = self.td_call(sym, "5min", size)
+        if err:
+            self.fail(sym, f"Twelve Data: {err}")
+            return 0
+        self.recover(sym, "Twelve Data")
+        return self.td_merge_m5(sym, stores, rows)
+
+    def td_merge_m5(self, sym, stores, rows):
+        m5 = stores["M5"]
+        if m5 and rows:
+            gap = rows[0]["t"] - m5[-1]["t"]
+            if 300 < gap < 40 * 3600:
+                self.warnings.append(f"{sym}: celah data M5 ±{gap // 60} menit sebelum {messages.wib(rows[0]['t'], '%d/%m %H:%M')}")
+        stores["M5"] = upsert(m5, rows, rows[0]["t"])[-config.STORE_LIMIT["M5"]:]
+        first = stores["M5"][0]["t"]
+        for tf in ("M15", "H1", "H4", "D", "W"):
+            stores[tf] = upsert(stores[tf], resample(stores["M5"], tf, "forex"), first)
+        return len(rows)
+
+    def td_bootstrap(self, sym, stores):
+        """Sekali per simbol: M5 5000 candle (1 kredit) + H1 2x5000 candle (2 kredit) -> H4/D/W lewat resample."""
+        rows, err, code = self.td_call(sym, "5min", config.TD_BOOT_M5)
+        if err:
+            self.fail(sym, f"Twelve Data bootstrap M5: {err}")
+            return 0
+        h1, end = {}, None
+        for page in range(config.TD_BOOT_H1_PAGES):
+            r, e, c = self.td_call(sym, "1h", 5000, end)
+            if e:
+                if page == 0:
+                    self.fail(sym, f"Twelve Data bootstrap H1: {e}")
+                    return 0
+                self.warnings.append(f"{sym}: bootstrap H1 halaman {page + 1} gagal ({e}); riwayat lebih pendek.")
+                break
+            for x in r:
+                h1[x["t"]] = dict(x, n=12)
+            if len(r) < 5000:
+                break
+            end = datetime.fromtimestamp(r[0]["t"], timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        h1rows = [h1[k] for k in sorted(h1)]
+        if h1rows:
+            stores["H1"] = upsert(stores["H1"], h1rows, h1rows[0]["t"])
+            for tf in ("H4", "D", "W"):
+                stores[tf] = upsert(stores[tf], resample(h1rows, tf, "forex"), h1rows[0]["t"])
+        self.p["td_boot"][sym] = self.now
+        self.recover(sym, "Twelve Data")
+        return self.td_merge_m5(sym, stores, rows)
 
     # ---------- CRYPTO (Binance) ----------
     def crypto_fetch(self, sym, stores):
@@ -716,6 +807,16 @@ class Engine:
                 pairs[sym] = pr
         if fx_due:
             self.p["forex_ok"] = all(s not in self.errors for s in config.FOREX_SYMBOLS)
+        # FOREX via Twelve Data (EURUSD, GBPUSD) – v26: 1 kredit/simbol/5 menit, hanya saat pasar buka
+        self.td_run_calls = 0
+        for sym in config.TD_SYMBOLS:
+            stores = self.load(sym)
+            got = self.td_fetch(sym, stores) if (not fx_closed and self.td_due(sym)) else 0
+            self.save(sym, stores)
+            pr = self.safe_analyze(sym, stores, got, {})
+            if pr:
+                pairs[sym] = pr
+        td_ok = all(s not in self.errors for s in config.TD_SYMBOLS)
         # CRYPTO – tiap run
         cr_ok = True
         for sym in config.CRYPTO_SYMBOLS:
@@ -792,6 +893,11 @@ class Engine:
                          "done": {s: all(v.get("done") for v in bf.get(s, {}).values()) if bf.get(s) else False
                                   for s in pairs}},
             "sources": {
+                "twelvedata": {"symbols": config.TD_SYMBOLS, "ok": td_ok, "key_set": bool(config.TWELVEDATA_API_KEY),
+                               "market_closed": fx_closed, "interval_min": config.TD_INTERVAL_MIN,
+                               "used_today": self.td_used_today(), "daily_budget": config.TD_DAILY_BUDGET,
+                               "daily_limit": 800, "per_minute_limit": 8, "calls_this_run": self.td_run_calls,
+                               "last_fetch": dict(self.p.get("td_last") or {})},
                 "forex": {"symbols": config.FOREX_SYMBOLS, "ok": self.p.get("forex_ok", True), "market_closed": fx_closed,
                           "fetch_ts": self.p.get("forex_fetch_ts"), "fetched_now": fx_due,
                           "interval_min": interval, "base_min": pl["base_min"],

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 import matplotlib
 matplotlib.use("Agg")
+import config
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
@@ -231,7 +232,7 @@ def render(path, symbol, tf, bars, an, digits, n_show=100):
     ax.set_ylim(low - (high - low) * 0.06, high + (high - low) * 0.42)
     if axv is not None:
         axv.text(0.005, 0.92, "Volume", transform=axv.transAxes, color=MUTED, fontsize=7, va="top")
-    source = "Binance M1" if has_vol else "RealMarketAPI M5"
+    source = "Binance M1" if has_vol else f"{config.source_label(symbol)} M5"
     ax.set_title(f"{symbol} · {tf} · {source} → {tf} · WIB", color=FG, fontsize=10, loc="left", pad=8)
     if ax.get_legend_handles_labels()[0]:
         ax.legend(loc="upper left", fontsize=7, facecolor=BG, labelcolor=FG, edgecolor=GRID)

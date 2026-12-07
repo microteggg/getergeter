@@ -48,6 +48,18 @@ TELEGRAM_CHAT_ID = _get("TELEGRAM_CHAT_ID")
 FOREX_SYMBOLS = [s for s in _list("FOREX_SYMBOLS", "XAUUSD") if s != "NONE"]
 SYMBOLS = FOREX_SYMBOLS                                   # alias lama
 FOREX_BASE_URL = "https://api.realmarketapi.com/api/v1"
+# ---------- v26: FOREX via Twelve Data (EURUSD, GBPUSD) – paket Basic gratis ----------
+# Batas Basic (twelvedata.com/pricing): 8 kredit/menit & 800 kredit/hari (reset 00:00 UTC).
+# /time_series = 1 kredit per simbol per request (outputsize 1-5000 tetap 1 kredit).
+# Pemakaian normal: 1 kredit per simbol tiap 5 menit saat pasar buka -> maks 288/hari/simbol.
+TWELVEDATA_API_KEY = _get("TWELVEDATA_API_KEY")
+TD_SYMBOLS = [s for s in _list("TWELVEDATA_SYMBOLS", "EURUSD,GBPUSD") if s != "NONE" and s not in FOREX_SYMBOLS]
+TD_BASE_URL = "https://api.twelvedata.com"
+TD_INTERVAL_MIN = int(_get("TD_INTERVAL_MIN", "5"))
+TD_DAILY_BUDGET = int(_get("TD_DAILY_BUDGET", "700"))      # sisakan ±100 dari 800/hari untuk coba ulang & tes manual
+TD_RUN_CAP = int(_get("TD_RUN_CAP", "6"))                  # maks kredit per run (batas Basic 8/menit)
+TD_BOOT_M5 = 5000                                          # 1 kredit: ±17 hari M5
+TD_BOOT_H1_PAGES = int(_get("TD_BOOT_H1_PAGES", "2"))      # 2 kredit: 10.000 candle H1 (cukup untuk D>=85 & W>=45)
 FOREX_SOURCE_TF = SOURCE_TF = "M5"
 FOREX_TFS = TFS = ["M5", "M15", "H1", "H4", "D", "W"]
 BOOTSTRAP_H1 = _bool("BOOTSTRAP_H1", True)
@@ -202,7 +214,7 @@ INTEL_REGIME_LOOKBACK = int(_get("INTEL_REGIME_LOOKBACK", "100"))
 INTEL_MIN_COVERAGE = float(_get("INTEL_MIN_COVERAGE", "0.90"))
 
 # ---------- v19: Monitoring kejadian/setup (monitor.py) ----------
-MONITOR_SYMBOLS = (_list("MONITOR_SYMBOLS", ",".join(FOREX_SYMBOLS + CRYPTO_SYMBOLS))
+MONITOR_SYMBOLS = (_list("MONITOR_SYMBOLS", ",".join(FOREX_SYMBOLS + TD_SYMBOLS + CRYPTO_SYMBOLS))
                    if SIGNAL_MODE == "monitor" else [])
 MONITOR_TF = _get("MONITOR_TF", "M15").upper()
 MONITOR_LOOKBACK = int(_get("MONITOR_LOOKBACK", "300"))      # candle MONITOR_TF yang dipindai tiap run
@@ -238,6 +250,11 @@ DIGITS = {"XAUUSD": 2, "XAGUSD": 3, "USDJPY": 3, "EURUSD": 5}
 
 def market_of(symbol):
     return "crypto" if symbol in CRYPTO_SYMBOLS else "forex"
+def source_label(symbol):
+    """Nama sumber data untuk tampilan/prompt."""
+    if symbol in CRYPTO_SYMBOLS:
+        return "Binance"
+    return "Twelve Data" if symbol in TD_SYMBOLS else "RealMarketAPI"
 
 
 def tfs_of(symbol):

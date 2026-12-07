@@ -6,7 +6,7 @@ import config
 
 WIB = timezone(timedelta(hours=7))
 ICON = {"BUY": "🟢 BUY", "SELL": "🔴 SELL", "WAIT": "⏳ WAIT", "MONITOR": "👁 MONITOR"}
-PAIR_ICON = {"XAUUSD": "🟡", "BTCUSDT": "🟠", "ETHUSDT": "🟣", "BNBUSDT": "🟨", "XRPUSDT": "⚫", "SOLUSDT": "🟪",
+PAIR_ICON = {"XAUUSD": "🟡", "EURUSD": "🇪🇺", "GBPUSD": "🇬🇧", "BTCUSDT": "🟠", "ETHUSDT": "🟣", "BNBUSDT": "🟨", "XRPUSDT": "⚫", "SOLUSDT": "🟪",
              "TRXUSDT": "🔺", "DOGEUSDT": "🐕", "ZECUSDT": "🛡", "LINKUSDT": "🔗", "ADAUSDT": "🔷"}
 
 
@@ -63,6 +63,14 @@ def status_text(st):
                   f"M5 tiap {fx.get('interval_min') or '-'} menit (normal {fx['fast_min']}/{fx['slow_min']}) · fetch terakhir {wib(fx.get('fetch_ts'), '%H:%M')}",
                   f"Next ±{wib(fx.get('next_ts'), '%H:%M')}",
                   f"Kuota {fx.get('req_month', 0)} / {fx['quota']} · proyeksi akhir bulan ±{fx.get('projected_month', '-')}", ""]
+    td = st["sources"].get("twelvedata") or {}
+    if td.get("symbols"):
+        lines += [f"<b>Forex {', '.join(td['symbols'])} – Twelve Data</b>",
+                  f"{'🟢' if td.get('ok') else '🔴'} {'Connected' if td.get('ok') else 'ERROR'}"
+                  + (" · 💤 pasar tutup" if td.get("market_closed") else "")
+                  + ("" if td.get("key_set", True) else " · ⚠️ API key belum diisi"),
+                  f"M5 tiap {td.get('interval_min')} menit · kredit hari ini {td.get('used_today', 0)} / {td.get('daily_budget')} "
+                  f"(batas Basic {td.get('daily_limit', 800)}/hari, {td.get('per_minute_limit', 8)}/menit)", ""]
     if cr["symbols"]:
         lines += ["<b>Crypto – Binance Spot</b>",
                   f"{'🟢' if cr['ok'] else '🔴'} {'Connected' if cr['ok'] else 'ERROR'} ({escape(cr.get('host') or '-')})",
@@ -233,7 +241,7 @@ def lastupdate_text(st):
     lines = ["🕐 <b>LAST UPDATE</b>"]
     for sym, p in st["pairs"].items():
         base = "M1" if p["market"] == "crypto" else "M5"
-        lines += ["", f"<b>{sym}</b> ({'Binance' if p['market'] == 'crypto' else 'RealMarketAPI'})",
+        lines += ["", f"<b>{sym}</b> ({config.source_label(sym)})",
                   f"Candle {base} terakhir: {wib(p.get('last_ts'))}",
                   f"Diterima pada fetch terakhir: {p.get('received', 0)} candle {base}",
                   "Tersimpan: " + " · ".join(f"{tf} {n}" for tf, n in p.get("counts", {}).items())]

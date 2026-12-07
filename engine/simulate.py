@@ -5,6 +5,7 @@ Juga mencetak proyeksi pemakaian kuota RealMarketAPI satu bulan penuh.
 """
 import contextlib
 import io
+import time
 import math
 import os
 import random
@@ -43,7 +44,12 @@ FX = {"XAUUSD": [{k: b[k] for k in "tohlc"} for b in walk(3950.0, 0.0009, 288 * 
 CR = {s: walk(p0, 0.0004, 1440 * 40, START - 1440 * 35 * 60, 60) for s, p0 in
       (("BTCUSDT", 75000.0), ("ETHUSDT", 2100.0), ("BNBUSDT", 690.0), ("XRPUSDT", 1.09), ("SOLUSDT", 86.0),
        ("TRXUSDT", 0.317), ("DOGEUSDT", 0.0697), ("ZECUSDT", 1150.0), ("LINKUSDT", 10.6), ("ADAUSDT", 0.177))}
+FX_DAYS = int(os.getenv("SIM_FX_DAYS", "40"))
+for _s, _p0 in (("EURUSD", 1.16), ("GBPUSD", 1.33)):          # v26: Twelve Data
+    FX[_s] = [{k: b[k] for k in "tohlc"} for b in walk(_p0, 0.0003, 288 * FX_DAYS, START - 288 * (FX_DAYS - 10) * 300, 300)
+              if not session.market_closed(b["t"])]
 CALLS = {"forex": 0}
+TD = {"n": 0, "by_day": {}, "by_run": {}, "log": [], "limited": 0}
 
 
 def fake_fx(sym, tf):
@@ -52,6 +58,25 @@ def fake_fx(sym, tf):
     if tf == "H1":
         return [dict(b) for b in resample(src, "H1", "forex")][-299:], None
     return [dict(b) for b in src[-288:]], None
+
+
+def fake_td(sym, interval, size, end_date=None):
+    """Meniru Twelve Data Basic: 1 kredit/panggilan, 8 kredit/menit, 800 kredit/hari (reset 00:00 UTC)."""
+    now = NOW[0]
+    day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    TD["n"] += 1
+    TD["by_day"][day] = TD["by_day"].get(day, 0) + 1
+    TD["by_run"][now] = TD["by_run"].get(now, 0) + 1
+    TD["log"].append((now, sym, interval, size))
+    if TD["by_day"][day] > 800 or TD["by_run"][now] > 8:
+        TD["limited"] += 1
+        return [], "429: You have run out of API credits", 429
+    src = [b for b in FX[sym] if b["t"] <= now]
+    if interval == "1h":
+        src = [{k: v for k, v in b.items() if k in "tohlc"} for b in resample(src, "H1", "forex")]
+        if end_date:
+            src = [b for b in src if b["t"] <= int(__import__("calendar").timegm(time.strptime(end_date, "%Y-%m-%d %H:%M:%S")))]
+    return [dict(b) for b in src[-size:]], None, 200
 
 
 class FakeBinance:
@@ -91,6 +116,8 @@ SENT = []
 main.send_message = lambda t: (SENT.append(t), (True, None))[1]
 main.send_photo = lambda p, t: (SENT.append("[FOTO] " + t), (True, None))[1]
 config.REALMARKET_API_KEY = "x"
+config.TWELVEDATA_API_KEY = "x"
+os.environ.setdefault("TD_SLEEP_SEC", "0")
 
 
 def month_projection():
@@ -118,10 +145,11 @@ if __name__ == "__main__":
         fb.calls = 0
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            main.Engine(f"{base}/store", f"{base}/site", now=NOW[0], fetch=fake_fx, binance=fb).run()
+            main.Engine(f"{base}/store", f"{base}/site", now=NOW[0], fetch=fake_fx, binance=fb, fetch_td=fake_td).run()
         if k % 96 == 0 or k == n - 1:
             print(buf.getvalue().strip(), flush=True)
     print("runs", n, "forex API calls", CALLS["forex"], "telegram", len(SENT))
+    print("Twelve Data: panggilan", TD["n"], "per hari", TD["by_day"], "dibatasi(429)", TD["limited"])
     for m in SENT[:2] + SENT[-4:]:
         print("-----\n" + m[:700])
     print("\nProyeksi kuota XAUUSD 1 bulan penuh (Des 2026):", month_projection(), "/", config.MONTHLY_QUOTA)

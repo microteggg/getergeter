@@ -26,6 +26,7 @@ line("=== 1. SECRET TERBACA? ===")
 line(f"TELEGRAM_BOT_TOKEN : {mask(config.TELEGRAM_BOT_TOKEN)}")
 line(f"TELEGRAM_CHAT_ID   : {mask(config.TELEGRAM_CHAT_ID)} -> {len(chat_ids())} chat id")
 line(f"REALMARKET_API_KEY : {mask(config.REALMARKET_API_KEY)}")
+line(f"TWELVEDATA_API_KEY : {mask(config.TWELVEDATA_API_KEY)}")
 tok = (config.TELEGRAM_BOT_TOKEN or "").strip()
 if tok.lower().startswith("bot"):
     line("⚠️ Token diawali 'bot' – hapus awalan itu, isi hanya angka:huruf dari BotFather")
@@ -76,6 +77,14 @@ else:
     rows, err = fetch_candles(sym, "M5")
     line(f"✅ {sym} OK, close {rows[-1]['c']}" if rows else f"⚠️ RealMarketAPI gagal: {err}")
 
+line("\n=== 5. TWELVE DATA (EURUSD/GBPUSD, 1 kredit dari 800/hari) ===")
+if not config.TWELVEDATA_API_KEY:
+    line("⚠️ TWELVEDATA_API_KEY kosong – dilewati")
+else:
+    from data_source import fetch_twelvedata
+    sym = (config.TD_SYMBOLS or ["EURUSD"])[0]
+    rows, err, code = fetch_twelvedata(sym, "5min", 2)
+    line(f"✅ {sym} OK, close {rows[-1]['c']}" if rows else f"⚠️ Twelve Data gagal: {err}")
 line("\n=== HASIL ===")
 line("✅ Telegram BERFUNGSI" if tg_ok else "❌ Telegram BELUM berfungsi – lihat pesan di bagian 1/2")
 sys.exit(0 if ok_all else 1)

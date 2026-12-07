@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+import config as engine_config
 from resample import TF_SEC
 from smc_prompt import config as scfg
 from smc_prompt.errors import SmcPromptError
@@ -315,7 +316,7 @@ def analyze_symbol(
             htf_candles=candles[htf_tf], mtf_candles=candles[mtf_tf], ltf_candles=candles[ltf_tf],
             config=cfg,
         )
-        provider_name = "Binance" if market == "crypto" else "RealMarketAPI"
+        provider_name = engine_config.source_label(symbol)
         rendered = render(payload, include_atr=cfg.include_atr, provider_name=provider_name,
                           qt_context_block=qt_text)
         prompt_abs.parent.mkdir(parents=True, exist_ok=True)
