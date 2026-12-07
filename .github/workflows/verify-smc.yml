@@ -1,0 +1,42 @@
+name: Verifikasi SMC Canonical (tanpa API)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "engine/smc_prompt/**"
+      - "engine/smc_dashboard.py"
+      - "tests/**"
+      - "CANONICAL_SHA256SUMS.txt"
+      - "requirements.txt"
+      - ".github/workflows/verify-smc.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Pastikan modul canonical tidak berubah
+        run: sha256sum -c CANONICAL_SHA256SUMS.txt
+      - name: Jalankan seluruh unit test secara offline
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Pastikan AI terkunci nonaktif
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "engine")
+          import config
+          assert config.AI_ENABLED is False
+          assert config.SIGNAL_MODE == "analysis"
+          print("OK: AI disabled; mode analysis")
+          PY

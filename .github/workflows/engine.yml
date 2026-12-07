@@ -22,6 +22,9 @@ concurrency:
 
 jobs:
   run:
+    # Repo revisi baru aman: cron/push baru aktif setelah Variable ENGINE_ENABLED=true.
+    # workflow_dispatch tetap bisa dipakai untuk verifikasi manual dari HP.
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.ENGINE_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -45,6 +48,9 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Verifikasi seluruh unit test offline
+        run: python -m unittest discover -s tests -p 'test_*.py'
+
       - name: Terapkan build hook dashboard
         run: python engine/lazy_patch.py
 
@@ -63,10 +69,12 @@ jobs:
           ALERT_WITH_CHART: ${{ vars.ALERT_WITH_CHART }}
           LARGE_TRADE_USD: ${{ vars.LARGE_TRADE_USD }}
           SKIP_WEEKEND: ${{ vars.SKIP_WEEKEND }}
-          # Final rules: BUY/SELL aktif. Override ke monitor hanya untuk emergency/manual pause.
-          SIGNAL_MODE: ${{ vars.SIGNAL_MODE || 'signal' }}
-          INTEL_ENABLED: ${{ vars.INTEL_ENABLED || 'true' }}
-          INTEL_MODE: ${{ vars.INTEL_MODE || 'live' }}
+          # Revisi canonical: hanya fakta + prompt. BUY/SELL dan AI tidak diaktifkan.
+          SIGNAL_MODE: analysis
+          SMC_PRESET: intraday
+          AI_ENABLED: "false"
+          INTEL_ENABLED: "false"
+          INTEL_MODE: off
           # MONITOR_SYMBOLS sengaja tidak dioverride: config otomatis mengikuti FOREX_SYMBOLS + CRYPTO_SYMBOLS.
           MONITOR_TF: M15
           # Anti-spam: hanya pembentukan FVG/OB canonical yang tervalidasi.
@@ -81,10 +89,10 @@ jobs:
       - name: Cek hasil build dashboard
         run: |
           test -f _site/data/state.json || { echo "::error::state.json tidak dibuat engine"; exit 1; }
-          grep -q 'v23-final-rules' _site/app.js || { echo "::error::app.js bukan versi v23 final rules"; exit 1; }
+          grep -q 'v24-smc-canonical-ai-off' _site/app.js || { echo "::error::app.js bukan revisi SMC canonical"; exit 1; }
           test -f _site/app.js || { echo "::error::app.js tidak ditemukan"; exit 1; }
           test -f _site/index.html || { echo "::error::index.html tidak ditemukan"; exit 1; }
-          grep -q 'v10-lazy' _site/app.js || { echo "::error::SMC v2 compatibility build belum terpasang"; exit 1; }
+          grep -q 'v10-lazy' _site/app.js || { echo "::error::compatibility marker belum ada"; exit 1; }
           python - <<'PY'
           import glob, json, time
           with open("_site/data/state.json", encoding="utf-8") as f:
@@ -121,3 +129,4 @@ jobs:
           path: _site
       - id: deploy
         uses: actions/deploy-pages@v4
+

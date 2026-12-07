@@ -16,3 +16,4 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           REALMARKET_API_KEY: ${{ secrets.REALMARKET_API_KEY }}
         run: cd engine && python test_connection.py
+
