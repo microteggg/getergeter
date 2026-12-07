@@ -1,4 +1,6 @@
-/* Market Monitor v23-final-rules – BUY/SELL final + persistent FVG/OB history + Phase 1 Intelligence.
+/* Market Monitor v24-smc-canonical-ai-off – fakta SMC/ICT canonical + prompt; AI dan BUY/SELL nonaktif.
+   v10-lazy compatibility marker.
+   Market Monitor v23-final-rules – arsip kompatibilitas UI lama.
    Market Monitor v20 – + HTF POI (FVG/OB H4 -> CHoCH M15 -> BOS M15) di panel Monitoring Events & chart.
    Market Monitor v19 – MODE MONITORING
    (sinyal BUY/SELL disembunyikan, panel Monitoring Events dari monitor_{PAIR}.json), preset tampilan Minimal,
@@ -37,6 +39,7 @@
   const cls = (t) => (t === "Bullish" || t === "bull" ? "up" : t === "Bearish" || t === "bear" ? "dn" : "");
   const P = () => S.state.pairs[S.pair];
   const MONITOR = () => !!(S.state && S.state.mode === "monitor");
+  const ANALYSIS = () => !!(S.state && S.state.mode === "analysis");
   const isCrypto = () => P() && P().market === "crypto";
   function wib(t, mode) {
     if (!t) return "-";
@@ -737,6 +740,14 @@
     rows.push(["Lokasi", (a.premium_discount || "-").replace("_", " "), ""]);
     rows.push(["FVG aktif", String((a.fvg || []).length), ""]);
     rows.push(["OB aktif", String((a.ob || []).length), ""]);
+    if (ANALYSIS()) {
+      rows.push(["Regime", (a.smc || {}).market_regime || "-", ""]);
+      rows.push(["AI", "OFF", ""]);
+      $("pine-table").innerHTML = `<table><tr class="hd"><td>${esc(S.pair)} ${S.tf}</td><td>${fx(p.price, d)}</td></tr>` +
+        rows.map(([k, v, c]) => `<tr><td>${esc(k)}</td><td class="${c}">${esc(v)}</td></tr>`).join("") + "</table>";
+      $("pine-table").hidden = !S.show.table;
+      return;
+    }
     if (MONITOR()) {
       const le = p.monitor && p.monitor.last && p.monitor.last.slice(-1)[0];
       rows.push(["Mode", "MONITOR", ""]);
@@ -849,40 +860,71 @@
       <p class="muted">Confidence adalah context score, bukan probabilitas kemenangan. Data coverage ${(100 * (h.coverage || 0)).toFixed(1)}% · ${h.complete ? "complete" : "incomplete"}.</p>
       ${liq ? `<h4>Liquidity map (price-level proxy)</h4><ul class="list">${liq}</ul>` : ""}`;
   }
+  function smcPanel() {
+    const p = P(), a = (p.tf[S.tf] || {}).smc, el = $("p-smc");
+    if (!a) { el.innerHTML = `<h3>SMC/ICT Canonical</h3><p class="muted">Belum tersedia untuk ${esc(S.pair)} ${esc(S.tf)}.</p>`; return; }
+    const rb = a.range_box, v = a.volatility || {}, ref = a.reference || {};
+    const eqh = (a.equal_highs || []).slice(-4).map((x) => `${fx(x.price, p.digits)} (${x.count}x)`).join(" · ") || "-";
+    const eql = (a.equal_lows || []).slice(-4).map((x) => `${fx(x.price, p.digits)} (${x.count}x)`).join(" · ") || "-";
+    el.innerHTML = `<h3>SMC/ICT Canonical · ${esc(S.tf)}</h3>
+      <div class="kv"><div><small>Struktur mekanis</small><b class="${cls(a.structure_dir)}">${esc(a.structure_class)}</b></div>
+      <div><small>Market regime</small><b>${esc(a.market_regime)}</b></div>
+      <div><small>Volatilitas</small><b>${esc(v.state || "-")} ${v.ratio != null ? "x" + Number(v.ratio).toFixed(2) : ""}</b></div>
+      <div><small>ATR14</small><b>${fx(a.atr14, p.digits)}</b></div></div>
+      ${rb ? `<div class="reason"><b>Range Box</b> ${fx(rb.low, p.digits)} – ${fx(rb.high, p.digits)} · EQ ${fx(rb.eq, p.digits)} · posisi ${Number(rb.position_pct).toFixed(1)}% (${esc(rb.zone)}) · sentuhan H/L ${rb.high_touches}/${rb.low_touches}</div>` : ""}
+      <div class="scols"><div><h4>Referensi</h4><div class="muted">${esc(ref.dealing_range || "-")}</div><div>${esc(ref.nearest_high || "-")}</div><div>${esc(ref.nearest_low || "-")}</div></div>
+      <div><h4>Liquidity pool</h4><div>EQH: ${esc(eqh)}</div><div>EQL: ${esc(eql)}</div><div class="muted">FVG ${(a.fvgs || []).length} · OB ${(a.order_blocks || []).length} · BPR ${(a.bprs || []).length}</div></div></div>
+      ${a.turtle_soup ? `<div class="warn">Turtle Soup: ${esc(a.turtle_soup)}</div>` : ""}
+      ${a.cisd ? `<div class="warn">${esc(a.cisd.summary)}</div>` : ""}${a.mss ? `<div class="warn">${esc(a.mss.summary)}</div>` : ""}`;
+  }
+  function aiPanel() {
+    const p = P(), el = $("p-ai"), ai = p.ai || {}, meta = p.smc_canonical || {}, pr = meta.prompt || {};
+    const link = pr.ready && pr.path ? `<a class="tbtn prompt-link" href="${esc(pr.path)}" download>Unduh prompt ${esc(S.pair)} (.md)</a>` : "";
+    el.innerHTML = `<h3>AI Analysis · Nonaktif</h3><div class="ai-off"><b>🔒 DISABLED BY DESIGN</b><span>Tidak ada request AI, tidak ada API key AI yang dibaca, dan tidak ada biaya model.</span></div>
+      <p>Prompt Jinja2 canonical tetap dibuat dari fakta D/H1/M15 agar dapat diperiksa manual. Prompt ini tidak dieksekusi otomatis.</p>
+      <div class="kv"><div><small>Preset</small><b>${esc(meta.preset || "-")}</b></div><div><small>Prompt</small><b>${pr.ready ? "READY" : "BELUM SIAP"}</b></div><div><small>Ukuran</small><b>${pr.bytes ? Math.round(pr.bytes / 1024) + " KB" : "-"}</b></div></div>
+      ${link}${pr.error ? `<div class="warn">${esc(pr.error)}</div>` : ""}
+      ${meta.quarterly_context ? `<details><summary>Konteks Quarterly Theory</summary><pre class="prompt-preview">${esc(meta.quarterly_context)}</pre></details>` : ""}`;
+  }
   function panels() {
     const st = S.state, p = P(), d = p.digits, ov = p.overall, s = ov.setup;
     document.body.classList.toggle("forex", p.market !== "crypto");
-    if (MONITOR()) {
+    if (ANALYSIS()) {
+      const meta = p.smc_canonical || {}, pr = meta.prompt || {};
+      $("p-decision").innerHTML = `<h3>Analisis ${esc(S.pair)} (${st.strategy.bias} → ${st.strategy.setup} → ${st.strategy.confirm})</h3>
+        <div class="big">${fx(p.price, d)} ${sig("ANALYSIS")}</div>
+        <div class="muted">${p.market === "crypto" ? "Binance" : "RealMarketAPI"} · fakta mekanis smc-prompt canonical · ${wib(p.last_ts, "full")}</div>
+        <div class="reason">Tidak ada keputusan BUY/SELL otomatis. ${pr.ready ? "Prompt canonical siap diperiksa." : "Prompt menunggu data HTF/MTF/LTF cukup."}</div>`;
+    } else if (MONITOR()) {
       const mtf = (st.monitor || {}).tf || "M15", active = p.tf[S.tf] || {};
       const last = ((p.monitor || {}).last || []).slice(-5).reverse();
       $("p-decision").innerHTML = `<h3>Monitoring ${esc(S.pair)} · FVG/OB</h3>
         <div class="big">${fx(p.price, d)} ${sig("MONITOR")}</div>
         <div class="muted">Sinyal BUY/SELL dinonaktifkan sementara – engine mencatat kejadian ${esc(mtf)} untuk dicek manual.</div>
         <div class="kv"><div><small>FVG aktif ${esc(S.tf)}</small><b>${(active.fvg || []).length}</b></div><div><small>OB aktif ${esc(S.tf)}</small><b>${(active.ob || []).length}</b></div></div>
-        ${last.length ? `<h4>Kejadian terakhir</h4><ul class="list">${last.map((e) => `<li class="${cls(e.dir)}">${wib(e.close_t)} ${esc(e.title)} <span class="nf ${esc(e.notif)}">${esc(e.notif || "")}</span></li>`).join("")}</ul>` : (st.monitor && st.monitor.symbols.includes(S.pair) ? "" : `<p class="muted">Monitoring kejadian aktif untuk: ${esc((st.monitor || {}).symbols || "-")}.</p>`)}`;
-    } else
-    $("p-decision").innerHTML = `<h3>Keputusan ${esc(S.pair)} (${st.strategy.bias} → ${st.strategy.setup} → ${st.strategy.confirm})</h3>
-      <div class="big">${fx(p.price, d)} ${sig(ov.signal)}</div>
-      <div class="muted">${p.market === "crypto" ? "Binance · candle M1" : "RealMarketAPI · candle M5"} terakhir: ${wib(p.last_ts, "full")}</div>
-      ${s ? `<div class="kv"><div><small>Entry</small><b>${fx(s.entry, d)}</b></div><div><small>Stop Loss</small><b class="dn">${fx(s.sl, d)}</b></div><div><small>TP1</small><b class="up">${fx(s.tp1, d)}</b></div><div><small>TP2</small><b class="up">${fx(s.tp2, d)}</b></div></div>` : ""}
-      ${checklist(ov.reasons)}<div class="reason">${esc(ov.summary)}</div>`;
+        ${last.length ? `<h4>Kejadian terakhir</h4><ul class="list">${last.map((e) => `<li class="${cls(e.dir)}">${wib(e.close_t)} ${esc(e.title)} <span class="nf ${esc(e.notif)}">${esc(e.notif || "")}</span></li>`).join("")}</ul>` : ""}`;
+    } else {
+      $("p-decision").innerHTML = `<h3>Mode kompatibilitas ${esc(S.pair)}</h3><div class="big">${fx(p.price, d)} ${sig(ov.signal)}</div><div class="reason">${esc(ov.summary)}</div>`;
+    }
     const a = p.tf[S.tf] || {};
     if (!a.ma20 && !(a.events || []).length) $("p-detail").innerHTML = `<h3>Detail ${esc(S.pair)} ${S.tf}</h3><p>${esc(a.reason || "Data belum cukup.")}</p>`;
     else {
       const lc = a.last_candle || {};
       const z = (arr, k) => (arr || []).slice(-4).map((x) => `<li class="${cls(x.dir)}">${x.dir === "bull" ? "Bull" : "Bear"} ${x.scope === "internal" ? "i" : x.scope === "swing" ? "s" : ""}${k}${x.context ? " ★" : ""} ${fx(x.bottom, d)} – ${fx(x.top, d)} · ${esc(x.status || x.filter_mode || "")}</li>`).join("");
-      $("p-detail").innerHTML = `<h3>${MONITOR() ? "Detail" : "Kondisi entry"} ${esc(S.pair)} ${S.tf} ${MONITOR() ? "" : sig(a.signal)}</h3>
+      $("p-detail").innerHTML = `<h3>${ANALYSIS() ? "Fakta canonical" : MONITOR() ? "Detail" : "Kondisi entry"} ${esc(S.pair)} ${S.tf} ${MONITOR() ? "" : sig(a.signal)}</h3>
         <div class="muted">Candle close ${wib(lc.t, "full")}: O ${fx(lc.o, d)} · H ${fx(lc.h, d)} · L ${fx(lc.l, d)} · C ${fx(lc.c, d)} <b class="${cls(lc.dir)}">${esc(lc.dir || "")}</b></div>
         ${MONITOR() ? "" : checklist(a.checklist) + `<div class="reason">${esc(a.reason)}</div>`}<ul class="list">${z(a.ob, "OB")}${z(a.fvg, "FVG")}</ul>
         ${MONITOR() ? "" : zoneList(a.zones, d)}`;
     }
     flowPanel();
+    smcPanel();
+    aiPanel();
     intelPanel();
     statusInto($("p-status"));
     eventsPanel();
     historyPanel();
     $("mtf-title").textContent = "Multi-Timeframe " + S.pair;
-    { const th = $("mtf").querySelectorAll("thead th"); if (th.length) th[th.length - 1].textContent = MONITOR() ? "POI aktif" : "Setup"; }
+    { const th = $("mtf").querySelectorAll("thead th"); if (th.length) th[th.length - 1].textContent = ANALYSIS() ? "Regime" : MONITOR() ? "POI aktif" : "Setup"; }
     const tfs = ["W", "D", "H4", "H1", "M15", "M5"].concat(p.market === "crypto" ? ["M1"] : []);
     $("mtf").querySelector("tbody").innerHTML = tfs.map((tf) => {
       const x = p.tf[tf] || {}, cur = tf === S.tf ? "cur" : "";
@@ -892,7 +934,7 @@
         <td>${e ? `<span class="${cls(e.dir)}">${esc(e.label || e.type)} ${e.dir === "bull" ? "▲" : "▼"}</span> ${fx(e.level, d)}` : "-"}</td>
         <td>${sw ? `<span class="yl">${sw.dir === "bull" ? "Low" : "High"}</span> ${fx(sw.level, d)}` : "-"}</td>
         <td>${fx(x.ma20, d)}</td><td>${fx(x.ma50, d)}</td><td>${x.rsi ?? "-"}</td><td>${fx(x.atr, d)}</td>
-        <td class="cr-col ${x.flow ? (x.flow.buy_pct >= 50 ? "up" : "dn") : ""}">${x.flow ? x.flow.buy_pct.toFixed(0) + "%" : "-"}</td><td>${MONITOR() ? `FVG ${(x.fvg || []).length} · OB ${(x.ob || []).length}` : sig(x.signal)}</td></tr>`;
+        <td class="cr-col ${x.flow ? (x.flow.buy_pct >= 50 ? "up" : "dn") : ""}">${x.flow ? x.flow.buy_pct.toFixed(0) + "%" : "-"}</td><td>${ANALYSIS() ? esc((x.smc || {}).market_regime || "-") : MONITOR() ? `FVG ${(x.fvg || []).length} · OB ${(x.ob || []).length}` : sig(x.signal)}</td></tr>`;
     }).join("");
     $("mtf").querySelectorAll("tr[data-tf]").forEach((tr) => tr.addEventListener("click", () => selectTf(tr.dataset.tf)));
   }
@@ -1067,7 +1109,7 @@
   // state.json dicek tiap 45 detik (cache dilewati). Chart & panel hanya diperbarui bila
   // updated_ts berubah -> hemat & posisi zoom/geser chart tetap. Tab tersembunyi = jeda.
   // v10-lazy compatibility marker is kept for the existing GitHub Actions check.
-  const APP_VERSION = "v20-htf-poi";
+  const APP_VERSION = "v24-smc-canonical-ai-off";
   const POLL_MS = 45 * 1000;
   let lastTs = 0, polling = false;
   async function load(force) {
@@ -1113,3 +1155,4 @@
   setInterval(() => { if (!document.hidden && S.data) redraw(); }, 1000);   // hitung mundur candle
   console.log("Market Monitor", APP_VERSION);
 })();
+

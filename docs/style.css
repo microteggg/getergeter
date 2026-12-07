@@ -131,6 +131,11 @@ html{color-scheme:light}
 
 /* ---- v22: monitoring POI dan notifikasi ---- */
 .sig.MONITOR{background:#5b6170}
+.sig.ANALYSIS{background:#7c3aed}
+.ai-off{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 10px;border:1px solid #f9a825;background:#fff8e1;border-radius:6px}
+.ai-off b{color:#9a6700}.ai-off span{color:var(--muted)}
+.prompt-link{display:inline-block;text-decoration:none;margin:4px 0 8px}
+.prompt-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;background:var(--panel);padding:10px;border-radius:4px;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
 .presets{display:inline-flex;gap:4px;margin-right:10px}
 .tbtn.sm{font-size:11px;padding:2px 8px;min-width:0}
 .ev-wrap{max-height:420px;overflow:auto}
@@ -142,3 +147,4 @@ html{color-scheme:light}
 .nf{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:700;color:#fff;background:#9aa0ac}
 .nf.SENT{background:var(--up)} .nf.FAILED{background:var(--dn)} .nf.RETRYING,.nf.QUEUED{background:var(--org)}
 .nf.OFF,.nf.REPLAY{background:#c4c8d0;color:#333}
+
