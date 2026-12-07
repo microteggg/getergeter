@@ -1,0 +1,22 @@
+GETERGETER v24 SMC CANONICAL — LOCAL TEST REPORT
+Date context: 2026-12-07
+
+PASSED LOCALLY
+1. Extracted dashboard source: 46/46 files.
+2. Extracted reference source: 95/95 files.
+3. Canonical source comparison: 11/11 integrated canonical files byte-identical to smc-prompt-cli source.
+4. sha256sum -c CANONICAL_SHA256SUMS.txt: 11/11 OK.
+5. python3 -m compileall -q engine tests: OK.
+6. python3 -m unittest discover -s tests -p 'test_*.py': Ran 21, OK (skipped=5 legacy Phase 1 Intel tests).
+7. node --check docs/app.js: OK.
+8. YAML parse for all .github/workflows/*.yml: OK.
+9. Offline adapter test: canonical analyses + Jinja2 prompt rendered from source fixtures; AI enabled=false.
+10. Full offline Engine.analyze smoke test: overall=ANALYSIS, AI=false, prompt data/prompts/BTCUSDT.md created, canonical market regime included in dashboard state.
+
+NOT TESTED EXTERNALLY
+- GitHub Actions in the user's repository.
+- GitHub Pages deployment in the user's repository.
+- User's GitHub Secrets/Variables.
+- Live RealMarketAPI/Binance retrieval on the user's jobs.
+- Telegram delivery and Cloudflare Worker deployment/watchdog.
+- AI invocation (not implemented and deliberately disabled).
