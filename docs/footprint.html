@@ -45,8 +45,10 @@ small{color:var(--mut)}
 <body>
 <header>
   <h1>⚡ Footprint Dashboard</h1>
+  <select id="src" title="Sumber data Binance"><option value="futures">Futures (USDⓈ-M)</option><option value="spot">Spot</option></select>
   <select id="sym">
     <option>BTCUSDT</option><option>ETHUSDT</option><option>SOLUSDT</option><option>BNBUSDT</option><option>XRPUSDT</option>
+    <option>TRXUSDT</option><option>DOGEUSDT</option><option>ZECUSDT</option><option>LINKUSDT</option><option>ADAUSDT</option>
   </select>
   <div class="seg" id="tfSeg">
     <button data-tf="1m">M1</button><button data-tf="5m" class="on">M5</button><button data-tf="15m">M15</button>
@@ -107,17 +109,24 @@ small{color:var(--mut)}
     <div class="row"><label>Absorption: |Δ|/Volume ≥</label><input type="number" id="absRatio" step="0.01" min="0.05" max="0.9"></div>
     <div class="row"><label>Footprint awal</label><input type="number" id="backfill" min="1" max="40"><small>candle terbaru (sisanya dimuat di background)</small></div>
     <div class="row"><button id="applyBtn">Terapkan & muat ulang</button></div>
-    <small>Alert di halaman ini hanya tampil di browser selama halaman terbuka; Telegram tidak dikirim dari website. Data: Binance spot (aggTrade) – footprint khusus exchange Binance.</small>
+    <small>Alert di halaman ini hanya tampil di browser selama halaman terbuka; Telegram tidak dikirim dari website. Data: Binance Futures USDⓈ-M atau Spot (pilih di atas) via aggTrade – footprint khusus exchange Binance. Mode Futures memuat riwayat lebih pelan agar tidak terkena batas request.</small>
   </div>
 </div>
 
 <script>
 (function(){
 'use strict';
-const REST='https://data-api.binance.vision/api/v3';
-const WSURL='wss://data-stream.binance.vision/ws/';
+// v2: sumber Futures (USDⓈ-M, default) atau Spot. Logika footprint/absorption tidak berubah.
+const SRC_URL={futures:{rest:'https://fapi.binance.com/fapi/v1',ws:'wss://fstream.binance.com/market/ws/'},
+               spot:{rest:'https://data-api.binance.vision/api/v3',ws:'wss://data-stream.binance.vision/ws/'}};
+const QS=new URLSearchParams(location.search);
+let SRC='futures',REST=SRC_URL.futures.rest,WSURL=SRC_URL.futures.ws;
+function setSrc(v){SRC=SRC_URL[v]?v:'futures';REST=SRC_URL[SRC].rest;WSURL=SRC_URL[SRC].ws}
+// aggTrades Futures berbobot 20/request (batas 2400/menit) -> beri jeda lebih panjang agar tidak kena 429/418.
+const aggGap=(fast)=>SRC==='futures'?650:(fast||30);
 const TF_MS={'1m':60000,'5m':300000,'15m':900000};
-const DEF_TICK={BTCUSDT:10,ETHUSDT:0.5,SOLUSDT:0.05,BNBUSDT:0.2,XRPUSDT:0.0005};
+const DEF_TICK={BTCUSDT:10,ETHUSDT:0.5,SOLUSDT:0.05,BNBUSDT:0.2,XRPUSDT:0.0005,TRXUSDT:0.0001,DOGEUSDT:0.00005,ZECUSDT:0.5,LINKUSDT:0.01,ADAUSDT:0.0002};
+function autoTick(p){if(!(p>0))return 1;const raw=p*0.00015,m=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/m;return +((f<2?1:f<5?2:5)*m).toPrecision(6)}
 const DEF_BF={'1m':5,'5m':5,'15m':5};          // footprint awal (candle terbaru)
 const BG_BATCH=10,PRIO_BATCH=25,MAX_BARS=1500,KL_INIT=1000,KL_OLDER=500;
 const H1=3600000;
@@ -126,6 +135,8 @@ const $=id=>document.getElementById(id);
 const cv=$('cv'),ctx=cv.getContext('2d'),wrap=$('wrap');
 
 let cfg=loadCfg();
+setSrc(QS.get('src')||cfg.src||'futures');cfg.src=SRC;
+if(QS.get('symbol')&&/^[A-Z0-9]{3,20}$/.test(QS.get('symbol').toUpperCase()))cfg.symbol=QS.get('symbol').toUpperCase();
 // Keamanan: hapus token/chat Telegram yang pernah tersimpan di browser oleh versi lama.
 ['tgToken','tgChat','tgOn','tgStruct','tgEntry'].forEach(k=>delete cfg[k]);try{localStorage.setItem('fpdash_cfg',JSON.stringify(cfg))}catch(e){}
 const S={symbol:cfg.symbol||'BTCUSDT',tf:cfg.tf||'5m',mode:cfg.mode||'footprint',
@@ -147,7 +158,12 @@ function sgn(v){return(v>=0?'+':'')+fmtV(v)}
 function setStatus(txt,color){$('stTxt').textContent=txt;$('dot').style.background=color}
 
 /* ---------- data helpers ---------- */
-async function getJSON(url){const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+let pauseUntil=0;
+async function getJSON(url){
+  const wait=pauseUntil-Date.now();if(wait>0)await new Promise(r=>setTimeout(r,wait));
+  const r=await fetch(url);
+  if(r.status===429||r.status===418){pauseUntil=Date.now()+60000;throw new Error('HTTP '+r.status+' (batas request Binance, jeda 60 dtk)')}
+  if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const lvlOf=p=>Math.floor(p/S.tick+1e-9);
 function newBar(t,p){return{t,o:p,h:p,l:p,c:p,v:0,buy:0,sell:0,fp:new Map(),complete:true,closed:false,abs:null,absDone:false,kv:0,hist:false,loading:false}}
@@ -323,7 +339,7 @@ function openWS(gen){
 function followStatus(src,nx){const long=src.abs.type==='sell',d=nx.buy-nx.sell;
   const flip=long?d>0:d<0,held=long?nx.l>=src.l:nx.h<=src.h;return flip&&held?'confirmed':'failed'}
 function mkKBar(x){return{t:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5],kv:+x[5],buy:0,sell:0,fp:null,complete:false,closed:true,abs:null,absDone:false,hist:false,loading:false}}
-const ckey=(sym,tf,tick,t)=>'v1|'+sym+'|'+tf+'|'+tick+'|'+t;
+const ckey=(sym,tf,tick,t)=>'v2|'+SRC+'|'+sym+'|'+tf+'|'+tick+'|'+t;
 let dbp=null;
 function idb(){if(dbp)return dbp;dbp=new Promise(res=>{try{const r=indexedDB.open('fpdash_cache',1);r.onupgradeneeded=()=>r.result.createObjectStore('bars');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null);r.onblocked=()=>res(null)}catch(e){res(null)}});return dbp}
 async function cacheGet(keys){const d=await idb();if(!d)return[];
@@ -353,10 +369,10 @@ async function fetchWindow(gen,from,to){
     if(!arr.length){
       if(lastId>=0){done=true;break}
       startT+=H1;if(startT>=to){done=true;break}
-      await sleep(60);continue}
+      await sleep(aggGap(60));continue}
     for(const x of arr){if(x.T>=to){done=true;break}applyHist(x);lastId=x.a;covT=x.T}
     if(!done&&lastId<0){startT+=H1;if(startT>=to)done=true}
-    if(!done)await sleep(80);
+    if(!done)await sleep(aggGap(80));
   }
   return{ok:done,covT};
 }
@@ -426,6 +442,7 @@ async function start(){
     if(gen!==S.gen)return;
     bars=kl.map(mkKBar);
     bars[bars.length-1].closed=false;S.dirty=true;
+    if(!(S.tick>0)){S.tick=autoTick(bars[bars.length-1].c);$('tick').value=S.tick}
   }catch(e){setStatus('Gagal ambil data Binance: '+e.message,'#ef5350');return}
   await loadH1(gen,true);
   openWS(gen);
@@ -445,7 +462,7 @@ async function start(){
         if(!arr.length||reachedLive)break}
       if(req>=CAP)break;
       $('prog').textContent='Footprint awal '+Math.round(Math.min(1,(lastT-from)/Math.max(1,Date.now()-from))*100)+'%';
-      await sleep(30);
+      await sleep(aggGap(30));
       arr=await getJSON(`${REST}/aggTrades?symbol=${S.symbol}&fromId=${S.lastAggId+1}&limit=1000`);req++;
     }
   }catch(e){console.warn('backfill',e)}
@@ -637,7 +654,9 @@ function applyDefaults(keepTick){
   $('tick').value=S.tick;$('imb').value=S.imb;$('absMult').value=S.absMult;$('absRatio').value=S.absRatio;$('backfill').value=S.backfill;
   S.barW=S.mode==='footprint'?110:9;
 }
-$('sym').value=S.symbol;
+if(![...$('sym').options].some(o=>o.value===S.symbol)){const o=document.createElement('option');o.textContent=S.symbol;$('sym').appendChild(o)}
+$('sym').value=S.symbol;$('src').value=SRC;
+$('src').onchange=()=>{setSrc($('src').value);cfg.src=SRC;saveCfg();start()};
 document.querySelectorAll('#tfSeg button').forEach(b=>{b.classList.toggle('on',b.dataset.tf===S.tf);b.onclick=()=>{S.tf=b.dataset.tf;cfg.tf=S.tf;saveCfg();document.querySelectorAll('#tfSeg button').forEach(x=>x.classList.toggle('on',x===b));applyDefaults(true);start()}});
 document.querySelectorAll('#modeSeg button').forEach(b=>{b.classList.toggle('on',b.dataset.m===S.mode);b.onclick=()=>{S.mode=b.dataset.m;cfg.mode=S.mode;saveCfg();document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));S.barW=S.mode==='footprint'?110:9;S.yZoom=1;S.yShift=0;S.dirty=true}});
 $('sym').onchange=()=>{S.symbol=$('sym').value;cfg.symbol=S.symbol;saveCfg();applyDefaults(false);start()};
