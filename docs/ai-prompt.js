@@ -68,6 +68,7 @@
     var row = el("div", { "class": "hist-bar" });
     var box = el("textarea", { readonly: "readonly", rows: "6", "aria-label": "Prompt " + sym });
     box.style.cssText = "width:100%;box-sizing:border-box;font:11px/1.4 ui-monospace,Menlo,monospace";
+    box.placeholder = "Memuat prompt…";
     var det = el("details"); det.appendChild(el("summary", {}, "Pilih manual (jika salin otomatis diblokir browser)")); det.appendChild(box);
     var missing = false;
     var out = el("pre", { "class": "prompt-preview" });
@@ -91,6 +92,7 @@
     LINKS.forEach(function (l) { btn("Salin & buka " + l[0], function () { doCopy(function () { window.open(l[1], "_blank", "noopener"); }); }); });
     var aiBtn = btn("Analisis AI", function () {
       if (busy) return;
+      if (!WORKER) { say("AI belum tersambung: isi WORKER_URL di docs/config.js."); return; }
       busy = true; aiBtn.disabled = true; say("Menganalisis " + sym + "… (bisa 10–30 detik)");
       fetch(WORKER + "/api/ai/analyze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ symbol: sym }) })
         .then(function (r) { return r.json().catch(function () { return { ok: false, error: "respons bukan JSON" }; }); })
@@ -119,7 +121,7 @@
     host.replaceChildren(root);
     refreshBtn(); show();
     loadStatus(refreshBtn);
-    getPrompt(sym).catch(function () { missing = true; refreshBtn(); say("Prompt " + sym + " belum siap (menunggu data D/H1/M15 cukup)."); });
+    getPrompt(sym).then(function (t) { if (!box.value) box.value = t; }, function () { box.placeholder = "Prompt belum siap."; missing = true; refreshBtn(); say("Prompt " + sym + " belum siap (menunggu data D/H1/M15 cukup)."); });
   }
 
   var mo = new MutationObserver(function () { render(); });

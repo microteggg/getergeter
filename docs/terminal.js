@@ -67,7 +67,7 @@
   const G = {
     st: null, lastTs: 0, panes: [], active: 0, layout: LS.get("layout", 1),
     layers: Object.assign({ fvg: true, ob: true, near: true, hist: false, range: true, eq: true, swings: true, events: true, vol: true, ma: false, vwap: false, alerts: true }, LS.get("layers", {})),
-    tab: LS.get("tab", "smc"), live: {}, mini: {}, flow: null, alerts: LS.get("alerts", []), journal: LS.get("journal", []),
+    tab: LS.get("tab", "ringkas"), live: {}, mini: {}, flow: null, alerts: LS.get("alerts", []), journal: LS.get("journal", []),
     replayPick: false, prompts: {}, colors: {},
   };
   const isCrypto = (sym) => !!(G.st && G.st.pairs[sym] && G.st.pairs[sym].market === "crypto");
@@ -1081,18 +1081,21 @@
   }
 
   // ============================================================ PANELS (SMC / MTF / AI / STATUS)
+  const TABS = ["ringkas", "smc", "mtf", "flow", "event", "riwayat", "alert", "journal", "ai", "status"];
   function setTab(t) {
+    if (!TABS.includes(t)) t = "ringkas";
     G.tab = t; LS.set("tab", t);
     $("side-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
-    ["smc", "mtf", "flow", "alert", "journal", "ai", "status"].forEach((x) => ($("tab-" + x).hidden = x !== t));
+    TABS.forEach((x) => ($("tab-" + x).hidden = x !== t));
+    if (t === "event" || t === "riwayat") loadExtra(AP().sym, false);
     renderPanels();
   }
   function renderPanels() {
     if (!G.st || !AP()) return;
     const t = G.tab;
     const ae = document.activeElement;
-    if (t === "ai" && ae && ae.tagName === "INPUT" && $("tab-ai").contains(ae)) return;   // jangan hapus isian yang sedang diketik
-    if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && $("tab-" + t) && $("tab-" + t).contains(ae)) return;   // jangan hapus isian/kotak salin yang sedang dipakai
+    if (t === "ringkas") renderRingkas(); else if (t === "event") renderEvents(); else if (t === "riwayat") renderRiwayat(); else if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
     else if (t === "alert") renderAlerts(); else if (t === "journal") renderJournal(); else if (t === "ai") renderAi(); else renderStatus();
   }
   const dirCls = (s) => (/bull/i.test(s || "") ? "up" : /bear/i.test(s || "") ? "dn" : "");
@@ -1158,7 +1161,7 @@
   }
   function legacyCopy(text, box) {
     if (!box) return false;
-    box.value = text; box.hidden = false; box.focus(); box.select();
+    box.value = text; const dm = box.closest("details"); if (dm) dm.open = true; box.focus(); box.select();
     try { box.setSelectionRange(0, text.length); return document.execCommand("copy"); } catch (e) { return false; }
   }
   // ---- v2: AI tersambung ke Worker (alamat dari config.js atau disimpan di browser) ----
@@ -1195,7 +1198,9 @@
         <button type="button" class="btn ghost" data-open="https://gemini.google.com/app" ${prm.ready ? "" : "disabled"}>Salin & buka Gemini</button>
         <button type="button" class="btn ghost" data-open="https://chatgpt.com/" ${prm.ready ? "" : "disabled"}>Salin & buka ChatGPT</button></div>
       <div class="muted" id="ai-msg" role="status" aria-live="polite">${aiBusy[p.sym] ? "Menganalisis… (10–30 detik)" : ""}</div>
-      <textarea id="ai-box" class="prompt-pre" rows="6" readonly hidden aria-label="Prompt"></textarea>
+      <details id="ai-manual"><summary>Pilih manual (jika salin otomatis diblokir browser)</summary>
+        <textarea id="ai-box" class="prompt-pre" rows="8" readonly aria-label="Prompt ${esc(p.sym)}" placeholder="Memuat prompt…"></textarea>
+        <div class="btn-row"><button type="button" class="btn ghost" id="ai-selall">Pilih semua</button></div></details>
       ${res ? `<div class="note"><b>Hasil AI</b> · ${esc(res.provider || "-")}${res.cached ? " (cache)" : ""} · ${wib(Math.floor((res.at || Date.now()) / 1000), "full")} WIB
         <div class="btn-row"><button type="button" class="btn ghost" id="ai-copy-res">Salin hasil</button><button type="button" class="btn ghost" id="ai-clear">Tutup</button></div></div>
         <div class="ai-out" id="ai-out">${mdLite(res.text)}</div>` : ""}
@@ -1207,8 +1212,11 @@
         <p class="muted">Tersimpan di browser ini saja. Agar berlaku di semua perangkat, isi <code>WORKER_URL</code> di <code>docs/config.js</code>.</p>`}
       <div class="note">AI hanya menafsirkan fakta canonical engine (HTF/MTF/LTF + Quarterly Theory); logika SMC tidak berubah. Batas: 1 analisis per pair tiap 2 menit, 20 per jam. Bukan nasihat keuangan. Di Telegram: <code>/ai ${esc(p.sym.toLowerCase())}</code></div>`;
     const msg = (t) => { const m = $("ai-msg"); if (m) m.textContent = t; };
-    if (prm.ready) getPrompt(p.sym).then((t) => { const pv = $("ai-prev"); if (pv) pv.textContent = t.slice(0, 6000) + (t.length > 6000 ? "\n…" : ""); }, (e) => { const pv = $("ai-prev"); if (pv) pv.textContent = "Gagal memuat: " + e.message; });
-    else $("ai-prev").textContent = "Prompt belum siap (menunggu data HTF/MTF/LTF cukup).";
+    const fillBox = (t) => { const b = $("ai-box"); if (b && !b.value) b.value = t; };
+    if (prm.ready) getPrompt(p.sym).then((t) => { fillBox(t); const pv = $("ai-prev"); if (pv) pv.textContent = t.slice(0, 6000) + (t.length > 6000 ? "\n…" : ""); }, (e) => { const pv = $("ai-prev"), b = $("ai-box"); if (pv) pv.textContent = "Gagal memuat: " + e.message; if (b) b.placeholder = "Prompt gagal dimuat: " + e.message; });
+    else { $("ai-prev").textContent = "Prompt belum siap (menunggu data HTF/MTF/LTF cukup)."; $("ai-box").placeholder = "Prompt belum siap (menunggu data HTF/MTF/LTF cukup)."; }
+    const selAll = () => { const b = $("ai-box"); if (!b || !b.value) return; $("ai-manual").open = true; b.focus(); b.select(); try { b.setSelectionRange(0, b.value.length); } catch (e) { /* abaikan */ } };
+    $("ai-selall").addEventListener("click", selAll);
     const doCopy = (after) => {
       msg("Menyalin…");
       getPrompt(p.sym).then((t) => copyText(t, $("ai-box"))).then((ok) => { msg(ok ? "Prompt tersalin." : "Salin otomatis diblokir – teks sudah terpilih, tekan lama lalu Salin."); if (ok && after) after(); }, (e) => msg("Prompt belum tersedia: " + e.message));
@@ -1235,14 +1243,15 @@
       const del = $("ai-url-del");
       if (del) del.addEventListener("click", () => { LS.set("worker_url", ""); window.SMC_AI_CONFIG = { workerUrl: "", fromFile: false }; aiStatus = null; renderAi(); });
     }
-    if (!worker) return;
+    if (!worker) { msg("Analisis AI belum tersambung: isi WORKER_URL di docs/config.js atau isi URL Worker di bawah."); return; }
     aiCheckStatus(false).then((s) => {
       const stEl = $("ai-st"), run = $("ai-run"); if (!stEl || !run) return;
-      if (!s || s.unreachable) { stEl.textContent = "Worker tidak terjangkau"; stEl.className = "dn"; return; }
+      if (!s || s.unreachable) { stEl.textContent = "Worker tidak terjangkau"; stEl.className = "dn"; msg("Worker tidak terjangkau: cek URL Worker dan Variable AI_ALLOWED_ORIGIN (harus sama persis dengan " + location.origin + ")."); return; }
       const prov = Object.entries(s.providers || {}).filter(([, v]) => v).map(([k]) => k).join(", ");
       stEl.textContent = s.enabled ? `aktif (${prov || "tanpa key"})` : "terkunci";
       stEl.className = s.enabled && prov ? "up" : "dn";
       run.disabled = !(s.enabled && prov && prm.ready) || !!aiBusy[p.sym];
+      if (run.disabled && !aiBusy[p.sym]) msg(!s.enabled ? "Analisis AI terkunci: Variable Worker AI_ENABLED belum true." : !prov ? "Analisis AI terkunci: belum ada API key (GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY) di Worker." : "Prompt pair ini belum siap.");
     });
     $("ai-run").addEventListener("click", () => {
       const sym = p.sym;
@@ -1268,6 +1277,129 @@
         });
     });
   }
+  // ============================================================ v3: PANEL DARI DASHBOARD KLASIK (tampilan saja)
+  // Ringkasan/keputusan, detail canonical, tabel info (pine), Market Intelligence, Monitoring Events, Riwayat & Backtest.
+  // Dibaca dari state.json, monitor_{SYM}.json, journal_{SYM}.json – tidak ada perhitungan SMC ulang.
+  const shortT = (t) => String(t || "-").split(" (")[0];
+  const sigB = (s) => `<span class="sig ${esc(s || "WAIT")}">${esc(s || "WAIT")}</span>`;
+  const clsD = (t) => (t === "Bullish" || t === "bull" ? "up" : t === "Bearish" || t === "bear" ? "dn" : "");
+  const modeIs = (m) => !!(G.st && G.st.mode === m);
+  G.extra = {};
+  async function loadExtra(sym, force) {
+    const X = G.extra[sym] || (G.extra[sym] = {});
+    if (X.busy || (X.done && !force)) return X;
+    X.busy = true;
+    const [mon, jr] = await Promise.all([getJSON(`data/monitor_${sym}.json`).catch(() => null), getJSON(`data/journal_${sym}.json`).catch(() => null)]);
+    X.mon = mon; X.journal = jr; X.done = true; X.busy = false;
+    if (AP() && AP().sym === sym && (G.tab === "event" || G.tab === "riwayat")) renderPanels();
+    return X;
+  }
+  function centerOnTime(t) {
+    const p = AP(); if (!p || !p.candles.length) return;
+    let i = p.candles.findIndex((k) => k.t >= t); if (i < 0) i = p.candles.length - 1;
+    p.view.off = plotW(p) / p.view.sp / 2 - (p.candles.length - 1 - i); p.view.ym = null; markDirty(p);
+    const mb = document.querySelector('#mnav [data-m="chart"]'); if (mb && getComputedStyle($("mnav")).display !== "none") mb.click();
+  }
+  function jumpTf(tf, t) {
+    const p = AP();
+    if (tf && tf !== p.tf && tfsFor(p.sym).includes(tf)) { setPaneTf(tf); setTimeout(() => centerOnTime(t), 1500); } else centerOnTime(t);
+  }
+  function renderRingkas() {
+    const p = AP(), el = $("tab-ringkas"), pr = pairOf(p.sym); if (!pr) return;
+    const st = G.st, d = digitsOf(p.sym, pr.price), a = (pr.tf || {})[p.tf] || {}, sm = a.smc || {}, strat = st.strategy || {};
+    const meta = pr.smc_canonical || {}, prm = meta.prompt || {}, ov = pr.overall || {};
+    const src = pr.market === "crypto" ? "Binance" : (((st.sources || {}).twelvedata || {}).symbols || []).includes(p.sym) ? "Twelve Data" : "RealMarketAPI";
+    let h;
+    if (modeIs("analysis")) h = `<h3>Analisis ${esc(p.sym)} (${esc(strat.bias || "-")} → ${esc(strat.setup || "-")} → ${esc(strat.confirm || "-")})</h3>
+      <div class="big">${fx(pr.price, d)} ${sigB("ANALYSIS")}</div><div class="muted">${src} · fakta mekanis smc-prompt canonical · ${wib(pr.last_ts, "full")} WIB</div>
+      <div class="note">Tidak ada keputusan BUY/SELL otomatis. ${prm.ready ? "Prompt canonical siap (tab AI)." : "Prompt menunggu data HTF/MTF/LTF cukup."}</div>`;
+    else if (modeIs("monitor")) {
+      const last = ((pr.monitor || {}).last || []).slice(-5).reverse();
+      h = `<h3>Monitoring ${esc(p.sym)} · FVG/OB</h3><div class="big">${fx(pr.price, d)} ${sigB("MONITOR")}</div>
+        <div class="muted">Sinyal BUY/SELL dinonaktifkan – engine mencatat kejadian ${esc((st.monitor || {}).tf || "M15")} untuk cek manual.</div>
+        ${last.length ? `<h4>Kejadian terakhir</h4>` + last.map((e) => `<div class="row"><span class="${clsD(e.dir)}">${wib(e.close_t)} ${esc(e.title)}</span><span class="muted">${esc(e.notif || "")}</span></div>`).join("") : ""}`;
+    } else h = `<h3>Mode kompatibilitas ${esc(p.sym)}</h3><div class="big">${fx(pr.price, d)} ${sigB(ov.signal)}</div><div class="note">${esc(ov.summary || "")}</div>`;
+    // tabel info (setara pine-table dashboard klasik)
+    const bias = (pr.tf || {})[strat.bias] || {}, e = (a.events || []).slice(-1)[0], sw = (a.sweeps || []).slice(-1)[0];
+    const rows = [["Swing", (a.swing_structure || "-").toUpperCase(), clsD(a.swing_structure)], ["Internal", (a.internal_structure || "-").toUpperCase(), clsD(a.internal_structure)],
+      ["HTF " + (strat.bias || "-"), bias.enough ? shortT(bias.trend).toUpperCase() : "DATA KURANG", clsD(bias.trend)],
+      ["Event", e ? `${e.label || e.type} ${e.dir === "bull" ? "▲" : "▼"} ${fx(e.level, d)}` : "-", e ? clsD(e.dir) : ""],
+      ["Sweep", sw ? `${sw.dir === "bull" ? "Low" : "High"} ${fx(sw.level, d)}` : "-", ""],
+      ["MA 20/50", a.ma20 != null && a.ma50 != null ? (a.ma20 > a.ma50 ? "NAIK" : "TURUN") : "-", a.ma20 != null && a.ma50 != null ? (a.ma20 > a.ma50 ? "up" : "dn") : ""],
+      ["RSI(14)", a.rsi ?? "-", ""], ["ATR14 / ATR200", fx(a.atr14 ?? a.atr, d) + " / " + fx(a.atr200, d), ""],
+      ["Lokasi", String(a.premium_discount || "-").replace("_", " "), ""], ["FVG / OB aktif", (a.fvg || []).length + " / " + (a.ob || []).length, ""]];
+    if (a.flow) rows.push(["Buy vol 20", a.flow.buy_pct.toFixed(0) + "%", a.flow.buy_pct >= 50 ? "up" : "dn"]);
+    if (pr.book && pr.book["imb_0.5"] != null) rows.push(["Book ±0,5%", "bid " + pr.book["imb_0.5"].toFixed(0) + "%", pr.book["imb_0.5"] >= 50 ? "up" : "dn"]);
+    if (modeIs("analysis")) rows.push(["Regime", sm.market_regime || "-", ""]);
+    else if (!modeIs("monitor")) { rows.push(["Setup " + p.tf, a.signal || "WAIT", a.signal === "BUY" ? "up" : a.signal === "SELL" ? "dn" : ""]); rows.push(["Keputusan", ov.signal || "-", ""]); }
+    h += `<h4>Info ${esc(p.sym)} ${esc(p.tf)}</h4>` + rows.map(([k, v, c]) => `<div class="row"><span>${esc(k)}</span><span class="${c}">${esc(v)}</span></div>`).join("");
+    // detail canonical
+    const lc = a.last_candle || {};
+    if (lc.t) h += `<h4>${modeIs("analysis") ? "Fakta canonical" : "Detail"} ${esc(p.tf)}</h4><div class="muted">Candle close ${wib(lc.t, "full")}: O ${fx(lc.o, d)} · H ${fx(lc.h, d)} · L ${fx(lc.l, d)} · C ${fx(lc.c, d)} <b class="${clsD(lc.dir)}">${esc(lc.dir || "")}</b></div>`;
+    if (!modeIs("monitor") && !modeIs("analysis") && (a.checklist || []).length) h += a.checklist.map(([ok, t]) => `<div class="row"><span>${ok === null ? "–" : ok ? "✅" : "❌"} ${esc(t)}</span></div>`).join("") + (a.reason ? `<div class="note">${esc(a.reason)}</div>` : "");
+    const z = (arr, k) => (arr || []).slice(-4).map((x) => `<div class="row"><span class="${clsD(x.dir)}">${x.dir === "bull" ? "Bull" : "Bear"} ${x.scope === "internal" ? "i" : x.scope === "swing" ? "s" : ""}${k}${x.context ? " ★" : ""}</span><span>${fx(x.bottom, d)} – ${fx(x.top, d)} · ${esc(x.status || x.filter_mode || "")}</span></div>`).join("");
+    h += z(a.ob, "OB") + z(a.fvg, "FVG");
+    const act = (a.zones || []).filter((q) => !q.end_t).slice(-5).reverse();
+    if (!modeIs("monitor") && act.length) h += `<h4>Zona BUY/SELL (skor maks 10)</h4>` + act.map((q) => `<div class="note ${q.dir === "bull" ? "" : "warn"}"><b>${esc(q.side)} ${esc(q.stage)}</b> ${q.score}/10 · ${esc(q.kind)} ${fx(q.bottom, d)} – ${fx(q.top, d)}<div class="muted">${esc((q.reasons || []).filter((r) => r[0]).map((r) => r[1]).join(" · "))} · invalid bila close ${q.dir === "bull" ? "&lt;" : "&gt;"} ${fx(q.invalidation, d)}</div></div>`).join("");
+    // market intelligence
+    const x = pr.intel;
+    if (x) {
+      const c = x.confidence || {}, m = x.mtf || {}, r = (x.regime || {})[x.primary_tf] || {}, hh = x.data_health || {};
+      h += `<h4>Market Intelligence · ${esc(x.primary_tf || "-")}</h4><div class="kv"><div><small>Regime</small><b>${esc(r.state || "-")}</b></div><div><small>MTF</small><b>${esc(m.direction || "-")} ${m.alignment ?? 0}%</b></div>
+        <div><small>Confidence</small><b>${c.value ?? 0}/100</b></div><div><small>Decision</small><b>${esc(c.decision || "NO_EDGE")}</b></div></div>
+        <p class="muted">Confidence = context score, bukan probabilitas menang. Coverage ${(100 * (hh.coverage || 0)).toFixed(1)}% · ${hh.complete ? "complete" : "incomplete"}.</p>` +
+        (x.liquidity || []).map((q) => `<div class="row"><span>${esc(q.name)} <span class="muted">(${esc(q.kind)})</span></span><span>${fx(q.price, d)} · <b>${esc(q.status)}</b></span></div>`).join("");
+    }
+    if (meta.quarterly_context) h += `<details><summary>Konteks Quarterly Theory</summary><pre class="prompt-pre">${esc(meta.quarterly_context)}</pre></details>`;
+    el.innerHTML = h;
+  }
+  const EV_NAME = { STRUCTURE: "Struktur", SWEEP: "Sweep", FVG_NEW: "FVG baru", OB_NEW: "OB baru", OB_FVG_OVERLAP: "OB+FVG", CONFLUENCE: "Confluence", HTF_POI: "HTF POI" };
+  const EV_KEY = ["STRUCTURE", "SWEEP", "OB_FVG_OVERLAP", "CONFLUENCE", "HTF_POI"];
+  const POI_ST = { POI: "🟡 POI", CHOCH: "🟠 CHoCH", CONFIRMED: "🟢 Confirmed", INVALID: "❌ Invalid" };
+  const csvDl = (name, head, rows) => {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + [head.join(",")].concat(rows.map((r) => r.map(q).join(","))).join("\n")], { type: "text/csv" }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  function renderEvents() {
+    const p = AP(), el = $("tab-event"), X = G.extra[p.sym], cfg = G.st.monitor || {}, d = digitsOf(p.sym, (pairOf(p.sym) || {}).price);
+    if (!X || !X.done) { el.innerHTML = `<h3>Monitoring Events ${esc(p.sym)}</h3><p class="muted">Memuat…</p>`; loadExtra(p.sym, false); return; }
+    const mon = X.mon;
+    if (!mon) { el.innerHTML = `<h3>Monitoring Events ${esc(p.sym)}</h3><p class="muted">${(cfg.symbols || []).includes(p.sym) ? "Belum ada data kejadian (menunggu run engine)." : "Monitoring aktif untuk: " + esc((cfg.symbols || []).join(", ") || "-") + " (Variable MONITOR_SYMBOLS)."}</p>`; return; }
+    const f = G.evFilter || "key", cnt = {}; mon.events.forEach((e) => (cnt[e.type] = (cnt[e.type] || 0) + 1));
+    const rows = mon.events.filter((e) => f === "all" ? true : f === "key" ? EV_KEY.includes(e.type) : e.type === f).slice().reverse();
+    el.innerHTML = `<h3>Monitoring Events ${esc(p.sym)} · ${esc(mon.tf)}</h3>
+      <div class="btn-row"><select id="ev-filter" aria-label="Filter kejadian"><option value="key" ${f === "key" ? "selected" : ""}>Penting</option><option value="all" ${f === "all" ? "selected" : ""}>Semua</option>${Object.keys(EV_NAME).map((t) => `<option value="${t}" ${f === t ? "selected" : ""}>${esc(EV_NAME[t])} (${cnt[t] || 0})</option>`).join("")}</select><button type="button" class="btn ghost" id="ev-csv">⬇ CSV</button></div>
+      <p class="muted">Kejadian untuk cek manual – bukan sinyal entry. Notif: ${esc((cfg.notify || []).join(", "))} · confluence ≥ ${cfg.confluence_min ?? "-"}/6. Ketuk baris → chart ${esc(mon.tf)} lompat ke candle.</p>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>WIB</th><th>Kejadian</th><th>Close</th><th>Notif</th></tr></thead><tbody>${rows.slice(0, 300).map((e) => `<tr data-t="${e.t}"><td>${wib(e.close_t, "full")}</td><td class="${clsD(e.dir)}"><b>${esc(EV_NAME[e.type] || e.type)}</b> ${e.dir === "bull" ? "▲" : "▼"} ${esc(e.title)}${e.stage ? ` · ${esc(POI_ST[e.stage] || e.stage)}` : ""}<div class="muted">${esc((e.why || []).join(" · "))}</div></td><td>${fx(e.price, d)}</td><td>${esc(e.notif || "-")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Belum ada kejadian untuk filter ini.</p>`}`;
+    $("ev-filter").addEventListener("change", (e) => { G.evFilter = e.target.value; renderEvents(); });
+    $("ev-csv").addEventListener("click", () => csvDl(`events_${p.sym}.csv`, ["waktu_wib", "tipe", "arah", "kejadian", "close", "detail", "notif"], rows.slice().reverse().map((e) => [wib(e.close_t, "full"), e.type, e.dir, e.title, e.price, (e.why || []).join(" | "), e.notif])));
+    el.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => jumpTf(mon.tf, +tr.dataset.t)));
+  }
+  function renderRiwayat() {
+    const p = AP(), el = $("tab-riwayat"), X = G.extra[p.sym], d = digitsOf(p.sym, (pairOf(p.sym) || {}).price), strat = G.st.strategy || {};
+    if (!X || !X.done) { el.innerHTML = `<h3>Riwayat Sinyal & Backtest ${esc(p.sym)}</h3><p class="muted">Memuat…</p>`; loadExtra(p.sym, false); return; }
+    const J = X.journal, tfl = tfsFor(p.sym), pm = LS.get("res_mode", "full") === "pm";
+    let f = G.histFilter || "entries"; if (f !== "entries" && !tfl.includes(f)) f = "entries";
+    const res = (r) => pm && r.status_pm ? { st: r.status_pm, r: r.result_pm_r, exit: r.exit_t_pm } : { st: r.status, r: r.result_r, exit: r.exit_t };
+    const rows = !J ? [] : f === "entries" ? (J.entries || []).slice().reverse() : (J.setups || []).filter((r) => r.tf === f).reverse();
+    const R = rows.map((r) => ({ r, x: res(r) })), done = R.filter((o) => o.x.st !== "OPEN" && o.x.r != null), win = done.filter((o) => o.x.r > 0);
+    const gw = win.reduce((s, o) => s + o.x.r, 0), gl = -done.filter((o) => o.x.r < 0).reduce((s, o) => s + o.x.r, 0);
+    let peak = 0, eq = 0, dd = 0; done.slice().sort((a, b) => (a.x.exit || 0) - (b.x.exit || 0)).forEach((o) => { eq += o.x.r; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); });
+    el.innerHTML = `<h3>Riwayat Sinyal & Backtest ${esc(p.sym)}</h3>
+      <div class="btn-row"><select id="hs-f" aria-label="Filter riwayat"><option value="entries">Entry top-down (${esc(strat.bias || "-")}→${esc(strat.setup || "-")}→${esc(strat.confirm || "-")})</option>${tfl.map((t) => `<option value="${t}" ${t === f ? "selected" : ""}>Setup ${t}</option>`).join("")}</select>
+      <select id="hs-m" aria-label="Mode hasil"><option value="full" ${pm ? "" : "selected"}>Posisi penuh TP2/SL</option><option value="pm" ${pm ? "selected" : ""}>50% TP1 + SL ke BE</option></select><button type="button" class="btn ghost" id="hs-csv">⬇ CSV</button></div>
+      <div class="kv"><div><small>Sinyal (selesai/open)</small><b>${rows.length} (${done.length}/${rows.length - done.length})</b></div><div><small>Winrate</small><b>${done.length ? (100 * win.length / done.length).toFixed(1) : "-"}%</b></div>
+      <div><small>Net</small><b class="${gw - gl >= 0 ? "up" : "dn"}">${(gw - gl).toFixed(2)}R</b></div><div><small>Profit factor · Max DD</small><b>${gl ? (gw / gl).toFixed(2) : "-"} · <span class="dn">${dd.toFixed(2)}R</span></b></div></div>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>WIB</th><th>Sinyal</th><th>Entry / SL / TP2</th><th>Hasil</th></tr></thead><tbody>${R.slice(0, 300).map(({ r, x }) => `<tr data-t="${r.close_t}" data-tf="${esc(r.tf)}"><td>${wib(r.close_t, "full")}</td><td>${sigB(r.signal)} ${esc(r.tf)}</td><td>${fx(r.entry, d)}<div class="muted">SL ${fx(r.sl, d)} · TP2 ${fx(r.tp2, d)} · RR ${r.rr}</div></td><td>${x.st === "OPEN" ? '<span class="muted">OPEN</span>' : `<b class="${x.r > 0 ? "up" : x.r < 0 ? "dn" : ""}">${x.r > 0 ? "+" : ""}${x.r}R</b>`}${r.ambig ? " ⚠" : ""}<div class="muted">${esc(x.st === "BE" ? "TP1 → BE" : x.st)}</div></td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted">${J ? "Belum ada sinyal untuk filter ini." : "Riwayat belum tersedia (menunggu run engine)."}</p>`}
+      <p class="muted">⚠ = SL & TP tersentuh di candle yang sama, dihitung terburuk. Ketuk baris → chart lompat ke sinyal.</p>`;
+    $("hs-f").addEventListener("change", (e) => { G.histFilter = e.target.value; renderRiwayat(); });
+    $("hs-m").addEventListener("change", (e) => { LS.set("res_mode", e.target.value); renderRiwayat(); });
+    $("hs-csv").addEventListener("click", () => csvDl(`riwayat_${p.sym}_${f}.csv`, ["waktu_wib", "symbol", "signal", "tf", "entry", "sl", "tp1", "tp2", "rr", "status_full", "result_full_r", "status_be", "result_be_r", "tp1_hit", "ambigu", "mfe_r", "mae_r", "model", "sumber"],
+      rows.slice().reverse().map((r) => [wib(r.close_t, "full"), r.symbol, r.signal, r.tf, r.entry, r.sl, r.tp1, r.tp2, r.rr, r.status, r.result_r, r.status_pm, r.result_pm_r, r.tp1_hit, r.ambig, r.mfe_r, r.mae_r, r.model, r.src])));
+    el.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => jumpTf(f === "entries" ? strat.setup : tr.dataset.tf, +tr.dataset.t)));
+  }
   function renderStatus() {
     const el = $("tab-status"), st = G.st;
     const age = Math.round((Date.now() / 1000 - st.updated_ts) / 60), src = st.sources || {}, cr = src.crypto || {}, fxs = src.forex || {}, td = src.twelvedata || {}, run = st.run || {};
@@ -1285,7 +1417,7 @@
     Object.entries(st.errors || {}).forEach(([k, v]) => (h += `<div class="note bad">${esc(k)}: ${esc(v)}</div>`));
     (st.warnings || []).forEach((w) => (h += `<div class="note warn">${esc(w)}</div>`));
     h += `<h4>Catatan sumber data</h4><div class="note">Candle crypto di chart mode <b>Futures</b> diambil langsung dari Binance USDⓈ-M Futures. Overlay SMC (FVG/OB/swing/range) dihitung engine dari candle <b>Spot</b>, sehingga level bisa berbeda tipis dari harga Futures (basis/premium).</div>
-      <div class="btn-row"><a class="btn ghost" href="./">Dashboard lama</a><a class="btn ghost" href="footprint.html">Footprint</a></div>
+      <div class="btn-row"><a class="btn ghost" href="classic.html">Dashboard klasik</a><a class="btn ghost" href="footprint.html">Footprint</a></div>
       <p class="muted">Pintasan: ←/→ geser · +/− zoom · R replay · Spasi play · ,/. langkah replay · Esc keluar.</p>`;
     el.innerHTML = h;
   }
@@ -1325,7 +1457,7 @@
           } catch (e) { /* biarkan overlay lama */ }
           markDirty(p);
         }
-        renderWatch(); syncMini(); renderPanels();
+        G.extra = {}; renderWatch(); syncMini(); renderPanels();
       }
       Object.keys(st.pairs).forEach((s) => { if (!isCrypto(s)) checkAlerts(s, st.pairs[s].price); });
       ageTick();

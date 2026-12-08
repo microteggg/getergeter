@@ -149,3 +149,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .ai-out{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;margin:6px 0 10px;font-size:12.5px;line-height:1.5;max-height:60vh;overflow:auto;overflow-wrap:anywhere}
 .ai-out h4{margin:10px 0 4px;font-size:13px}
 .ai-out code{background:var(--bg3);padding:0 3px;border-radius:3px}
+/* v3: panel dari dashboard klasik */
+.big{font-size:20px;font-weight:800;margin:4px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sig{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:800;background:var(--bg3);color:var(--fg)}
+.sig.BUY{background:rgba(38,166,154,.2);color:var(--up)}.sig.SELL{background:rgba(239,83,80,.2);color:var(--dn)}
+#ai-manual textarea{width:100%;box-sizing:border-box;font:11px/1.4 ui-monospace,Menlo,monospace;min-height:140px;user-select:text;-webkit-user-select:text}
+.tab-body select{max-width:100%;background:var(--bg3);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px}

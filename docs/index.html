@@ -1,114 +1,132 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="theme-color" content="#ffffff">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Cache-Control" content="no-cache">
-<title>SMC/ICT Canonical Dashboard – XAUUSD & Crypto</title>
-<link rel="stylesheet" href="style.css?v=24-smc-canonical">
+<title>GETERGETER · SMC Quant Terminal</title>
+<link rel="stylesheet" href="terminal.css?v=3">
 </head>
 <body>
-<header class="tv-top">
-  <div class="brand">📈 <b>Market Monitor</b></div>
-  <div class="grp" id="pair-tabs" role="tablist" aria-label="Pair"></div>
-  <div class="grp" id="tf-tabs" role="tablist" aria-label="Timeframe"></div>
-  <div class="grp right">
-    <span id="live" class="pill" hidden></span>
-    <span id="age" class="pill">memuat…</span>
-    <button type="button" id="refresh" class="tbtn" title="Muat ulang data">⟳</button>
-  </div>
-</header>
-
-<div class="tv-sub">
-  <details class="toggles" id="toggles" open>
-    <summary>Indikator</summary>
-    <span class="presets"><button type="button" class="tbtn sm" id="preset-min" title="Tampilan minimalis: semua OB/FVG aktif + confluence">Minimal</button><button type="button" class="tbtn sm" id="preset-full" title="Semua layer">Lengkap</button></span>
-    <label><input type="checkbox" data-k="conf" checked> Confluence / OB+FVG / HTF POI (monitor)</label>
-    <label><input type="checkbox" data-k="poiLimit"> OB/FVG: batasi 3 terdekat per arah</label>
-    <label><input type="checkbox" data-k="ma" checked> MA 20/50/200 (SMA)</label>
-    <label><input type="checkbox" data-k="struct" checked> Internal / Swing BOS-CHoCH</label>
-    <label><input type="checkbox" data-k="iob" checked> Internal OB</label>
-    <label><input type="checkbox" data-k="sob" checked> Swing OB</label>
-    <label><input type="checkbox" data-k="fvg" checked> FVG Hybrid</label>
-    <label><input type="checkbox" data-k="levels" checked> Liquidity (EQH/EQL, swing) + Strong/Weak</label>
-    <label><input type="checkbox" data-k="pd" checked> Premium / Equilibrium / Discount</label>
-    <label><input type="checkbox" data-k="mit" checked> Riwayat zona & liquidity selesai</label>
-    <label><input type="checkbox" data-k="sweep" checked> Sweep</label>
-    <label><input type="checkbox" data-k="zone" checked> Zona BUY/SELL AREA</label>
-    <label><input type="checkbox" data-k="setup" checked> Setup aktif Entry / SL / TP</label>
-    <label><input type="checkbox" data-k="hist" checked> Riwayat sinyal (setup + entry + hasil)</label>
-    <label><input type="checkbox" data-k="vol" checked> Volume</label>
-    <label class="cr-only"><input type="checkbox" data-k="cvd" checked> Delta / CVD</label>
-    <label><input type="checkbox" data-k="table" checked> Tabel monitoring</label>
-  </details>
-  <div class="zoom">
-    <button type="button" class="tbtn" id="zoom-out" title="Zoom out">−</button>
-    <button type="button" class="tbtn" id="zoom-in" title="Zoom in">+</button>
-    <button type="button" class="tbtn" id="zoom-reset" title="Reset tampilan">⤢</button>
-  </div>
-</div>
-
-<div class="main-row">
-  <section class="chart-wrap">
-    <button type="button" id="legend-btn" class="legend-btn" aria-controls="legend">▾ Info</button>
-    <div id="legend" class="legend"></div>
-    <canvas id="cv" aria-label="Chart candlestick"></canvas>
-    <div id="yaxis" class="yaxis" title="Tarik atas/bawah: ubah skala harga · klik 2x: AUTO"></div>
-    <button type="button" id="yauto" class="yauto" hidden title="Skala harga otomatis">AUTO</button>
-    <div id="pine-table" class="pine-table"></div>
-    <div id="chart-msg" class="chart-msg" hidden></div>
-  </section>
-  <aside class="side cr-only" id="side">
-    <div class="side-box">
-      <div class="side-h"><span>Order Book</span><span id="book-src" class="muted"></span></div>
-      <div id="book" class="book"></div>
+<div id="app" class="app">
+  <!-- ============ TOP BAR ============ -->
+  <header class="topbar">
+    <div class="brand"><span class="logo">◆</span><b>GETERGETER</b><span class="sub">SMC Quant Terminal</span></div>
+    <div class="tb-group">
+      <button type="button" class="sym-btn" id="sym-btn" title="Ganti pair (pane aktif)">BTCUSDT ▾</button>
+      <div class="seg" id="tf-seg" role="tablist" aria-label="Timeframe"></div>
     </div>
-    <div class="side-box">
-      <div class="side-h"><span>Transaksi (Done)</span><span id="tape-src" class="muted"></span></div>
-      <div id="tape" class="tape"></div>
+    <div class="tb-group">
+      <div class="seg" id="type-seg" aria-label="Jenis chart">
+        <button type="button" data-v="candle" title="Candlestick">Candle</button>
+        <button type="button" data-v="ha" title="Heikin Ashi">HA</button>
+        <button type="button" data-v="line" title="Line">Line</button>
+      </div>
+      <div class="seg" id="src-seg" aria-label="Sumber data">
+        <button type="button" data-v="fut" title="Binance Futures live (USDⓈ-M)">Futures</button>
+        <button type="button" data-v="engine" title="Candle engine (Spot / RealMarketAPI / Twelve Data)">Engine</button>
+      </div>
+      <div class="seg" id="layout-seg" aria-label="Layout">
+        <button type="button" data-v="1" title="1 chart">▣</button>
+        <button type="button" data-v="2" title="2 chart">◫</button>
+        <button type="button" data-v="4" title="4 chart">⊞</button>
+      </div>
+      <button type="button" class="tbtn" id="layers-btn" aria-expanded="false">Layer ▾</button>
+      <button type="button" class="tbtn" id="replay-btn" title="Replay candle (R)">⏪ Replay</button>
+      <a class="tbtn" id="fp-link" href="footprint.html" title="Footprint order flow">👣 Footprint</a>
     </div>
-  </aside>
-</div>
+    <div class="tb-group right">
+      <span class="pill" id="live-pill">◌ offline</span>
+      <span class="pill" id="age-pill">memuat…</span>
+      <button type="button" class="tbtn icon" id="theme-btn" title="Tema terang/gelap">◐</button>
+      <a class="tbtn icon" href="classic.html" title="Dashboard klasik">⌂</a>
+    </div>
+  </header>
 
-<section class="panels">
-  <div class="panel" id="p-decision"></div>
-  <div class="panel" id="p-detail"></div>
-  <div class="panel" id="p-flow"></div>
-</section>
-
-<section class="panel wide">
-  <h3 id="mtf-title">Multi-Timeframe</h3>
-  <div class="tbl-wrap">
-    <table class="tbl" id="mtf">
-      <thead><tr><th>TF</th><th>Struktur</th><th>Event</th><th>Sweep</th><th>MA20</th><th>MA50</th><th>RSI</th><th>ATR14</th><th class="cr-col">Buy vol 20</th><th>Setup</th></tr></thead>
-      <tbody></tbody>
-    </table>
+  <!-- layer menu -->
+  <div class="pop" id="layers-pop" hidden>
+    <div class="pop-h">Layer chart <span class="muted">(tampilan saja – logika SMC tidak berubah)</span></div>
+    <label><input type="checkbox" data-l="fvg" checked> FVG aktif (canonical)</label>
+    <label><input type="checkbox" data-l="ob" checked> Order Block aktif (canonical)</label>
+    <label><input type="checkbox" data-l="near" checked> Batasi FVG/OB aktif: 3 terdekat harga per arah</label>
+    <label><input type="checkbox" data-l="hist"> FVG/OB selesai (filled/invalid/breaker)</label>
+    <label><input type="checkbox" data-l="range" checked> Range Box + EQ</label>
+    <label><input type="checkbox" data-l="eq" checked> Equal Highs / Lows</label>
+    <label><input type="checkbox" data-l="swings" checked> Swing High / Low + status sweep</label>
+    <label><input type="checkbox" data-l="events" checked> MSS / CISD</label>
+    <label><input type="checkbox" data-l="vol" checked> Volume</label>
+    <label><input type="checkbox" data-l="ma"> MA 20 / 50 / 200</label>
+    <label><input type="checkbox" data-l="vwap"> VWAP harian (UTC)</label>
+    <label><input type="checkbox" data-l="alerts" checked> Garis alert harga</label>
   </div>
-</section>
-<section class="panel wide" id="p-smc"></section>
-<section class="panel wide" id="p-ai"></section>
-<section class="panel wide" id="p-events"></section>
-<section class="panel wide" id="p-intel"></section>
-<section class="panel wide" id="p-history"></section>
-<section class="panel wide" id="p-status"></section>
-<p class="foot">v24 SMC/ICT canonical · fakta + prompt · AI dan BUY/SELL otomatis nonaktif · Bukan nasihat keuangan.</p>
-<script src="app.js?v=26-twelvedata"></script>
-<script src="config.js?v=27"></script>
-<script src="ai-prompt.js?v=25-ai"></script>
-  <!-- Tombol ke SMC Quant Terminal -->
-  <a href="terminal.html" id="termLink"
-     style="position:fixed;right:14px;bottom:66px;z-index:9999;
-            background:#7c3aed;color:#fff;padding:10px 16px;border-radius:24px;
-            font:600 14px system-ui,sans-serif;text-decoration:none;
-            box-shadow:0 4px 12px rgba(0,0,0,.3)">◆ Terminal</a>
-  <!-- Tombol ke halaman Footprint -->
-<a href="footprint.html" id="fpLink"
-   style="position:fixed;right:14px;bottom:18px;z-index:9999;
-          background:#1f6feb;color:#fff;padding:10px 16px;border-radius:24px;
-          font:600 14px system-ui,sans-serif;text-decoration:none;
-          box-shadow:0 4px 12px rgba(0,0,0,.3)">👣 Footprint</a>
+
+  <!-- symbol picker -->
+  <div class="pop sym-pop" id="sym-pop" hidden>
+    <input type="search" id="sym-search" placeholder="Cari pair…" autocomplete="off" aria-label="Cari pair">
+    <div id="sym-list" class="sym-list"></div>
+  </div>
+
+  <div class="body">
+    <!-- ============ WATCHLIST ============ -->
+    <aside class="watch" id="watch">
+      <div class="side-h"><span>Watchlist</span><span class="muted" id="watch-src">Futures live</span></div>
+      <div id="watch-list" class="watch-list"></div>
+    </aside>
+
+    <!-- ============ CHART AREA ============ -->
+    <main class="center">
+      <div class="panes l1" id="panes"></div>
+      <div class="replay-bar" id="replay-bar" hidden>
+        <span class="rp-tag">REPLAY</span>
+        <span id="rp-hint" class="muted">Ketuk chart untuk memilih titik awal</span>
+        <button type="button" class="tbtn" id="rp-back" title="Mundur 1 candle">⏮</button>
+        <button type="button" class="tbtn" id="rp-play" title="Play / Pause (Spasi)">▶</button>
+        <button type="button" class="tbtn" id="rp-fwd" title="Maju 1 candle">⏭</button>
+        <select id="rp-speed" aria-label="Kecepatan replay">
+          <option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option><option value="25">25×</option>
+        </select>
+        <span id="rp-time" class="mono"></span>
+        <button type="button" class="tbtn" id="rp-exit">Keluar</button>
+      </div>
+    </main>
+
+    <!-- ============ RIGHT PANEL ============ -->
+    <aside class="side" id="side">
+      <nav class="tabs" id="side-tabs" role="tablist">
+        <button type="button" data-t="ringkas" class="on">Ringkas</button>
+        <button type="button" data-t="smc">SMC</button>
+        <button type="button" data-t="mtf">MTF</button>
+        <button type="button" data-t="flow">Flow</button>
+        <button type="button" data-t="event">Event</button>
+        <button type="button" data-t="riwayat">Riwayat</button>
+        <button type="button" data-t="alert">Alert</button>
+        <button type="button" data-t="journal">Jurnal</button>
+        <button type="button" data-t="ai">AI</button>
+        <button type="button" data-t="status">Status</button>
+      </nav>
+      <section class="tab-body" id="tab-ringkas"></section>
+      <section class="tab-body" id="tab-smc" hidden></section>
+      <section class="tab-body" id="tab-mtf" hidden></section>
+      <section class="tab-body" id="tab-flow" hidden></section>
+      <section class="tab-body" id="tab-event" hidden></section>
+      <section class="tab-body" id="tab-riwayat" hidden></section>
+      <section class="tab-body" id="tab-alert" hidden></section>
+      <section class="tab-body" id="tab-journal" hidden></section>
+      <section class="tab-body" id="tab-ai" hidden></section>
+      <section class="tab-body" id="tab-status" hidden></section>
+    </aside>
+  </div>
+
+  <!-- mobile nav -->
+  <nav class="mnav" id="mnav">
+    <button type="button" data-m="watch">☰ Pair</button>
+    <button type="button" data-m="chart" class="on">📈 Chart</button>
+    <button type="button" data-m="side">▤ Panel</button>
+  </nav>
+  <div class="toast-wrap" id="toasts" aria-live="polite"></div>
+</div>
+<script src="config.js?v=28"></script>
+<script src="terminal.js?v=3"></script>
 </body>
 </html>
-
