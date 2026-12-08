@@ -75,7 +75,7 @@ jobs:
           # Revisi canonical: hanya fakta + prompt. BUY/SELL dan AI tidak diaktifkan.
           SIGNAL_MODE: analysis
           SMC_PRESET: intraday
-          AI_ENABLED: "false"
+          AI_ENABLED: "true"
           INTEL_ENABLED: "false"
           INTEL_MODE: off
           # MONITOR_SYMBOLS sengaja tidak dioverride: config otomatis mengikuti FOREX_SYMBOLS + CRYPTO_SYMBOLS.
