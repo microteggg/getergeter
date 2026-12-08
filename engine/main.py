@@ -23,6 +23,7 @@ import time
 from datetime import datetime, timezone
 
 import backfill
+import canon_alerts
 import config
 import messages
 import monitor
@@ -831,6 +832,17 @@ class Engine:
         if self.bn.host:
             self.p["binance_host"] = self.bn.host
         self.flush()
+        # v27: notifikasi Telegram dari fakta canonical (read-only; logika SMC tidak disentuh)
+        try:
+            # Hanya di mode analysis: mode monitor/signal sudah punya notifikasi sendiri (hindari pesan ganda).
+            self.canon_alert = (canon_alerts.run(self, pairs, send_message, config.DASHBOARD_URL)
+                                if config.SIGNAL_MODE == "analysis" else {"enabled": False, "reason": "mode " + config.SIGNAL_MODE})
+            if self.canon_alert.get("failed"):
+                self.tg_ok = False
+                self.warnings.append(f"Telegram: {self.canon_alert['failed']} notifikasi SMC gagal ({self.p.get('tg_last_err')}).")
+        except Exception as e:      # noqa: BLE001 – notifikasi gagal tidak boleh menghentikan engine
+            self.canon_alert = {"enabled": False, "error": f"{e.__class__.__name__}: {e}"}
+            self.warnings.append(f"Notifikasi SMC gagal: {e.__class__.__name__}: {e}")
         for sym, mon in self.monitors.items():
             try:
                 mon.save()
@@ -871,7 +883,8 @@ class Engine:
                          "last_error": self.p.get("tg_last_err"), "last_error_ts": self.p.get("tg_last_err_ts"),
                          "log": self.p["tg_log"][-40:],
                           "notify_types": (config.MONITOR_NOTIFY if config.SIGNAL_MODE == "monitor" else []),
-                          "zone_tfs": [], "zone_stages": []},
+                          "zone_tfs": [], "zone_stages": [],
+                          "canon_alerts": getattr(self, "canon_alert", None)},
             "run": {"trigger": trig, "duration_sec": dur, "gap_min": gap_now, "recent_gaps_min": gaps,
                     "by_trigger": by_trig, "timing": self.timing,
                     "avg_gap_min": round(sum(gaps) / len(gaps), 1) if gaps else None},
