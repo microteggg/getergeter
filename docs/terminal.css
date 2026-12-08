@@ -145,3 +145,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
   .toast-wrap{bottom:62px}
 }
 @media (max-width:420px){.seg button{padding:5px 7px}.tbtn{padding:5px 7px}}
+/* v2: hasil AI */
+.ai-out{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;margin:6px 0 10px;font-size:12.5px;line-height:1.5;max-height:60vh;overflow:auto;overflow-wrap:anywhere}
+.ai-out h4{margin:10px 0 4px;font-size:13px}
+.ai-out code{background:var(--bg3);padding:0 3px;border-radius:3px}

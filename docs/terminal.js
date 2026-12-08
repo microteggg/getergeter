@@ -1090,6 +1090,8 @@
   function renderPanels() {
     if (!G.st || !AP()) return;
     const t = G.tab;
+    const ae = document.activeElement;
+    if (t === "ai" && ae && ae.tagName === "INPUT" && $("tab-ai").contains(ae)) return;   // jangan hapus isian yang sedang diketik
     if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
     else if (t === "alert") renderAlerts(); else if (t === "journal") renderJournal(); else if (t === "ai") renderAi(); else renderStatus();
   }
@@ -1159,25 +1161,52 @@
     box.value = text; box.hidden = false; box.focus(); box.select();
     try { box.setSelectionRange(0, text.length); return document.execCommand("copy"); } catch (e) { return false; }
   }
-  let aiStatus = null;
+  // ---- v2: AI tersambung ke Worker (alamat dari config.js atau disimpan di browser) ----
+  let aiStatus = null, aiStatusTs = 0, aiStatusUrl = "";
+  const aiRes = {}, aiBusy = {};
+  const workerUrl = () => String((window.SMC_AI_CONFIG || {}).workerUrl || "").trim().replace(/\/+$/, "");
+  function mdLite(text) {        // markdown sederhana -> HTML aman (escape dulu)
+    return String(text || "").split("\n").map((line) => {
+      let l = esc(line);
+      const h = l.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+      if (h) return `<h4>${h[1].replace(/\*\*/g, "")}</h4>`;
+      l = l.replace(/^(\s*)[*-]\s+/, "$1• ").replace(/\*\*([^*]+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+?)`/g, "<code>$1</code>");
+      return l ? `<div>${l}</div>` : "<div>&nbsp;</div>";
+    }).join("");
+  }
+  function aiCheckStatus(force) {
+    const w = workerUrl();
+    if (!w) return Promise.resolve(null);
+    if (!force && aiStatus && aiStatusUrl === w && Date.now() - aiStatusTs < 60000) return Promise.resolve(aiStatus);
+    return fetch(w + "/api/ai/status", { cache: "no-store" }).then((r) => r.json())
+      .then((j) => { aiStatus = j; aiStatusTs = Date.now(); aiStatusUrl = w; return j; })
+      .catch(() => { aiStatus = { ok: false, unreachable: true }; aiStatusTs = Date.now(); aiStatusUrl = w; return aiStatus; });
+  }
   function renderAi() {
     const p = AP(), el = $("tab-ai"), pr = pairOf(p.sym), meta = (pr && pr.smc_canonical) || {}, prm = meta.prompt || {};
-    const worker = String((window.SMC_AI_CONFIG || {}).workerUrl || "").replace(/\/+$/, "");
+    const worker = workerUrl(), fromFile = !!(window.SMC_AI_CONFIG || {}).fromFile, res = aiRes[p.sym];
     el.innerHTML = `<h3>Prompt & Analisis AI · ${esc(p.sym)}</h3>
       <div class="kv"><div><small>Preset</small><b>${esc(meta.preset || "-")}</b></div><div><small>Prompt</small><b class="${prm.ready ? "up" : "dn"}">${prm.ready ? "READY" : "BELUM SIAP"}</b></div>
-      <div><small>Ukuran</small><b>${prm.bytes ? Math.round(prm.bytes / 1024) + " KB" : "-"}</b></div><div><small>AI otomatis</small><b id="ai-st">${worker ? "memeriksa…" : "nonaktif"}</b></div></div>
+      <div><small>Ukuran</small><b>${prm.bytes ? Math.round(prm.bytes / 1024) + " KB" : "-"}</b></div><div><small>AI otomatis</small><b id="ai-st">${worker ? "memeriksa…" : "belum tersambung"}</b></div></div>
       ${prm.error ? `<div class="note warn">${esc(prm.error)}</div>` : ""}
-      <div class="btn-row"><button type="button" class="btn" id="ai-copy" ${prm.ready ? "" : "disabled"}>Salin Prompt</button>
+      <div class="btn-row"><button type="button" class="btn" id="ai-run" disabled>🤖 Analisis AI</button>
+        <button type="button" class="btn ghost" id="ai-copy" ${prm.ready ? "" : "disabled"}>Salin Prompt</button>
         <button type="button" class="btn ghost" data-open="https://copilot.microsoft.com/" ${prm.ready ? "" : "disabled"}>Salin & buka Copilot</button>
         <button type="button" class="btn ghost" data-open="https://gemini.google.com/app" ${prm.ready ? "" : "disabled"}>Salin & buka Gemini</button>
-        <button type="button" class="btn ghost" data-open="https://chatgpt.com/" ${prm.ready ? "" : "disabled"}>Salin & buka ChatGPT</button>
-        <button type="button" class="btn ghost" id="ai-run" disabled>Analisis AI</button></div>
-      <div class="muted" id="ai-msg" role="status" aria-live="polite"></div>
+        <button type="button" class="btn ghost" data-open="https://chatgpt.com/" ${prm.ready ? "" : "disabled"}>Salin & buka ChatGPT</button></div>
+      <div class="muted" id="ai-msg" role="status" aria-live="polite">${aiBusy[p.sym] ? "Menganalisis… (10–30 detik)" : ""}</div>
       <textarea id="ai-box" class="prompt-pre" rows="6" readonly hidden aria-label="Prompt"></textarea>
+      ${res ? `<div class="note"><b>Hasil AI</b> · ${esc(res.provider || "-")}${res.cached ? " (cache)" : ""} · ${wib(Math.floor((res.at || Date.now()) / 1000), "full")} WIB
+        <div class="btn-row"><button type="button" class="btn ghost" id="ai-copy-res">Salin hasil</button><button type="button" class="btn ghost" id="ai-clear">Tutup</button></div></div>
+        <div class="ai-out" id="ai-out">${mdLite(res.text)}</div>` : ""}
       <details><summary>Pratinjau prompt</summary><pre class="prompt-pre" id="ai-prev">Memuat…</pre></details>
-      <pre class="prompt-pre" id="ai-out" hidden></pre>
-      <div class="note">Prompt berisi fakta canonical engine (HTF/MTF/LTF + Quarterly Theory). Tombol Analisis AI tetap terkunci sampai Worker AI diaktifkan (AI_ENABLED=true).</div>`;
-    const msg = (t) => ($("ai-msg").textContent = t);
+      <h4>Sambungan Worker AI</h4>
+      ${fromFile ? `<p class="muted">Alamat dari <code>config.js</code>: ${esc(worker)}</p>` :
+        `<div class="form"><label class="full">URL Worker (mis. https://alert-me.akun.workers.dev)<input type="url" id="ai-url" inputmode="url" autocomplete="off" placeholder="https://….workers.dev" value="${esc(worker)}"></label></div>
+        <div class="btn-row"><button type="button" class="btn ghost" id="ai-url-save">Simpan & tes</button>${worker ? `<button type="button" class="btn ghost" id="ai-url-del">Hapus</button>` : ""}</div>
+        <p class="muted">Tersimpan di browser ini saja. Agar berlaku di semua perangkat, isi <code>WORKER_URL</code> di <code>docs/config.js</code>.</p>`}
+      <div class="note">AI hanya menafsirkan fakta canonical engine (HTF/MTF/LTF + Quarterly Theory); logika SMC tidak berubah. Batas: 1 analisis per pair tiap 2 menit, 20 per jam. Bukan nasihat keuangan. Di Telegram: <code>/ai ${esc(p.sym.toLowerCase())}</code></div>`;
+    const msg = (t) => { const m = $("ai-msg"); if (m) m.textContent = t; };
     if (prm.ready) getPrompt(p.sym).then((t) => { const pv = $("ai-prev"); if (pv) pv.textContent = t.slice(0, 6000) + (t.length > 6000 ? "\n…" : ""); }, (e) => { const pv = $("ai-prev"); if (pv) pv.textContent = "Gagal memuat: " + e.message; });
     else $("ai-prev").textContent = "Prompt belum siap (menunggu data HTF/MTF/LTF cukup).";
     const doCopy = (after) => {
@@ -1187,20 +1216,57 @@
     $("ai-copy").addEventListener("click", () => doCopy());
     el.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => {
       const url = b.dataset.open, c = G.prompts[p.sym];
-      if (c) {   // prompt sudah di cache: salin dulu (masih dalam gesture), lalu buka tab AI
+      if (c) {
         copyText(c.text, $("ai-box")).then((ok) => msg(ok ? "Prompt tersalin – tempel di tab AI yang terbuka." : "Salin otomatis diblokir – teks sudah terpilih, tekan lama lalu Salin."));
         window.open(url, "_blank", "noopener");
       } else doCopy(() => window.open(url, "_blank", "noopener"));
     }));
-    if (worker) {
-      fetch(worker + "/api/ai/status").then((r) => r.json()).then((s) => { aiStatus = s; const stEl = $("ai-st"); if (!stEl) return; stEl.textContent = s.enabled ? "aktif" : "terkunci"; $("ai-run").disabled = !(s.enabled && prm.ready); }).catch(() => { const stEl = $("ai-st"); if (stEl) stEl.textContent = "Worker tidak terjangkau"; });
-      $("ai-run").addEventListener("click", () => {
-        $("ai-run").disabled = true; msg("Menganalisis… (10–30 detik)");
-        fetch(worker + "/api/ai/analyze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ symbol: p.sym }) })
-          .then((r) => r.json()).then((j) => { if (j.ok) { $("ai-out").hidden = false; $("ai-out").textContent = j.text; msg("Selesai oleh " + j.provider + (j.cached ? " (cache)" : "") + "."); } else msg(j.error || "Analisis AI gagal."); })
-          .catch(() => msg("Tidak bisa menghubungi Worker.")).then(() => { $("ai-run").disabled = !(aiStatus && aiStatus.enabled); });
-      });
+    if (res) {
+      $("ai-copy-res").addEventListener("click", () => copyText(res.text, $("ai-box")).then((ok) => msg(ok ? "Hasil AI tersalin." : "Salin diblokir browser.")));
+      $("ai-clear").addEventListener("click", () => { delete aiRes[p.sym]; renderAi(); });
     }
+    if (!fromFile) {
+      $("ai-url-save").addEventListener("click", () => {
+        const v = String($("ai-url").value || "").trim().replace(/\/+$/, "");
+        if (!/^https:\/\/[a-z0-9.-]+(\/[\w.-]*)*$/i.test(v)) { msg("URL tidak valid. Contoh: https://alert-me.akun.workers.dev"); return; }
+        LS.set("worker_url", v); window.SMC_AI_CONFIG = { workerUrl: v, fromFile: false };
+        aiStatus = null; msg("Menyimpan & mengetes…"); aiCheckStatus(true).then(() => renderAi());
+      });
+      const del = $("ai-url-del");
+      if (del) del.addEventListener("click", () => { LS.set("worker_url", ""); window.SMC_AI_CONFIG = { workerUrl: "", fromFile: false }; aiStatus = null; renderAi(); });
+    }
+    if (!worker) return;
+    aiCheckStatus(false).then((s) => {
+      const stEl = $("ai-st"), run = $("ai-run"); if (!stEl || !run) return;
+      if (!s || s.unreachable) { stEl.textContent = "Worker tidak terjangkau"; stEl.className = "dn"; return; }
+      const prov = Object.entries(s.providers || {}).filter(([, v]) => v).map(([k]) => k).join(", ");
+      stEl.textContent = s.enabled ? `aktif (${prov || "tanpa key"})` : "terkunci";
+      stEl.className = s.enabled && prov ? "up" : "dn";
+      run.disabled = !(s.enabled && prov && prm.ready) || !!aiBusy[p.sym];
+    });
+    $("ai-run").addEventListener("click", () => {
+      const sym = p.sym;
+      if (aiBusy[sym]) return;
+      aiBusy[sym] = true; $("ai-run").disabled = true; msg("Menganalisis… (10–30 detik)");
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 45000);
+      fetch(worker + "/api/ai/analyze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ symbol: sym }), signal: ctl.signal })
+        .then((r) => r.json().catch(() => ({ ok: false, error: "Jawaban Worker bukan JSON (HTTP " + r.status + ")" })))
+        .then((j) => {
+          if (j.ok) { aiRes[sym] = { text: j.text, provider: j.provider, cached: j.cached, at: Date.now() }; toast("Analisis AI " + sym + " selesai."); }
+          else {
+            const tried = (j.tried || []).map((t) => t.provider + ": " + (t.ok ? "ok" : t.error)).join(" · ");
+            aiRes[sym + "_err"] = (j.error || "Analisis AI gagal.") + (tried ? " (" + tried + ")" : "");
+          }
+        })
+        .catch((e) => { aiRes[sym + "_err"] = e && e.name === "AbortError" ? "Waktu habis (45 dtk). Coba lagi atau pakai Salin Prompt." : "Tidak bisa menghubungi Worker (cek URL / AI_ALLOWED_ORIGIN)."; })
+        .then(() => {
+          clearTimeout(timer); aiBusy[sym] = false;
+          if (G.tab === "ai" && AP().sym === sym) {
+            renderAi();
+            if (aiRes[sym + "_err"]) { msg("⚠️ " + aiRes[sym + "_err"]); delete aiRes[sym + "_err"]; }
+          }
+        });
+    });
   }
   function renderStatus() {
     const el = $("tab-status"), st = G.st;
@@ -1213,7 +1279,9 @@
       <div class="row"><span>Binance Futures (terminal)</span><span>${WS.fut.open ? "🟢 market stream" : "◌ market stream"} · ${WS.futPub.open ? "🟢 depth" : "◌ depth"}</span></div>`;
     if ((fxs.symbols || []).length) h += `<div class="row"><span>RealMarketAPI</span><span>${fxs.market_closed ? "💤 pasar tutup" : fxs.ok ? "🟢" : "🔴"} · kuota ${fxs.req_month}/${fxs.quota}</span></div>`;
     if ((td.symbols || []).length) h += `<div class="row"><span>Twelve Data</span><span>${td.market_closed ? "💤 pasar tutup" : td.ok ? "🟢" : "🔴"} · ${td.used_today}/${td.daily_budget} kredit</span></div>`;
-    h += `<div class="row"><span>AI</span><span>${esc((st.ai || {}).status || "-")}</span></div>`;
+    h += `<div class="row"><span>AI di engine</span><span>tidak memanggil AI (by design)</span></div><div class="row"><span>AI Worker</span><span>${workerUrl() ? "tersambung – cek tab AI" : "belum disambungkan"}</span></div>`;
+    const ca = (st.telegram || {}).canon_alerts;
+    if (ca) h += `<div class="row"><span>Notifikasi SMC</span><span>${ca.enabled ? "aktif · " + esc((ca.tfs || []).join(",")) + " · run ini terkirim " + (ca.sent || 0) : "nonaktif"}</span></div>`;
     Object.entries(st.errors || {}).forEach(([k, v]) => (h += `<div class="note bad">${esc(k)}: ${esc(v)}</div>`));
     (st.warnings || []).forEach((w) => (h += `<div class="note warn">${esc(w)}</div>`));
     h += `<h4>Catatan sumber data</h4><div class="note">Candle crypto di chart mode <b>Futures</b> diambil langsung dari Binance USDⓈ-M Futures. Overlay SMC (FVG/OB/swing/range) dihitung engine dari candle <b>Spot</b>, sehingga level bisa berbeda tipis dari harga Futures (basis/premium).</div>
