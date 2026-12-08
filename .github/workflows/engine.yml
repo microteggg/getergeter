@@ -83,6 +83,13 @@ jobs:
           # Anti-spam: hanya pembentukan FVG/OB canonical yang tervalidasi.
           MONITOR_NOTIFY: FVG_NEW,OB_NEW
           MONITOR_CONFLUENCE_MIN: ${{ vars.MONITOR_CONFLUENCE_MIN }}
+          # v27: notifikasi Telegram dari fakta canonical (struktur, MSS/CISD, sweep, Turtle Soup, harga masuk FVG/OB)
+          CANON_ALERT_ENABLED: ${{ vars.CANON_ALERT_ENABLED }}
+          CANON_ALERT_TFS: ${{ vars.CANON_ALERT_TFS }}
+          CANON_ALERT_POI_TFS: ${{ vars.CANON_ALERT_POI_TFS }}
+          CANON_ALERT_TYPES: ${{ vars.CANON_ALERT_TYPES }}
+          CANON_ALERT_SYMBOLS: ${{ vars.CANON_ALERT_SYMBOLS }}
+          CANON_ALERT_MAX_MSG: ${{ vars.CANON_ALERT_MAX_MSG }}
         run: |
           mkdir -p store/candles store/journal store/poi store/private_state _site
           rm -rf store/.git
