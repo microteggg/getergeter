@@ -27,6 +27,10 @@
  *   GEMINI_MODEL / GROQ_MODEL / OPENROUTER_MODEL (Text, opsional)  ganti model tanpa ubah kode
  *   (v26: rute AI tidak membaca state.json -> hemat CPU paket Free 10 ms)
  *   AI_MIN_INTERVAL_S (120) · AI_HOURLY_LIMIT (20) · AI_TIMEOUT_MS · AI_MAX_PROMPT_CHARS · AI_ORDER (opsional)
+ *
+ * v27 – PERINTAH AI DI TELEGRAM: /ai btcusdt (memakai kunci, batas, dan cache yang SAMA dengan dashboard).
+ *   GEMINI_THINKING_BUDGET (Text, opsional, bawaan 512) – token "berpikir" Gemini 2.5. Dibatasi agar jawaban
+ *   selesai < 25 detik (paket Free menghentikan request Worker ±30 detik).
  */
 const TG = (env, m) => `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${m}`;
 const TFS = ["M1", "M5", "M15", "H1", "H4", "D", "W"];
@@ -59,12 +63,14 @@ async function handle(env, msg) {
   const parts = msg.text.trim().split(/\s+/);
   const cmd = parts[0].split("@")[0].toLowerCase();
   const arg = (parts[1] || "").toUpperCase();
+  // v27: /ai tidak membaca state.json (hemat CPU paket Free)
+  if (cmd === "/ai") return tgAi(env, chatId, arg);
   let st;
   try { st = await loadState(env); } catch (e) { return reply(env, chatId, "⚠️ Data dashboard belum bisa dibaca: " + e.message); }
   const M = st.messages || {};
   const syms = st.symbols || Object.keys(st.pairs || {});
 
-  if (cmd === "/start" || cmd === "/help") return reply(env, chatId, M.help);
+  if (cmd === "/start" || cmd === "/help") return reply(env, chatId, (M.help || "") + "\n\n🤖 <b>AI</b>\n/ai btcusdt – analisis AI dari fakta SMC canonical (pair lain: /ai xauusd, /ai eurusd, …)");
   if (cmd === "/status") return reply(env, chatId, M.status + ageText(st));
   if (cmd === "/price") return reply(env, chatId, M.price);
   if (cmd === "/signal") return reply(env, chatId, M.signal);
@@ -99,6 +105,7 @@ async function setup(env, host) {
     { command: "price", description: "Harga terakhir" },
     { command: "signal", description: "Sinyal BUY/SELL final" },
     { command: "events", description: "Riwayat FVG/OB valid" },
+    { command: "ai", description: "Analisis AI: /ai btcusdt" },
   ];
   for (const s of st.symbols || []) {
     commands.push({ command: s.toLowerCase(), description: `Analisis ${s}` });
@@ -157,7 +164,7 @@ async function watchdog(env) {
 // Batas pemakaian disimpan di memori isolate Worker (upaya terbaik, bukan jaminan mutlak).
 const AI_DEFAULTS = {
   ORDER: "gemini,groq,openrouter", GEMINI_MODEL: "gemini-2.5-flash", GROQ_MODEL: "openai/gpt-oss-120b",
-  OPENROUTER_MODEL: "openrouter/free", TIMEOUT_MS: 30000, MAX_PROMPT_CHARS: 150000, MAX_OUTPUT_TOKENS: 4000,
+  OPENROUTER_MODEL: "openrouter/free", TIMEOUT_MS: 25000, MAX_PROMPT_CHARS: 150000, MAX_OUTPUT_TOKENS: 4000,
   MIN_INTERVAL_S: 120, HOURLY_LIMIT: 20,
 };
 const AI_SYSTEM =
@@ -191,10 +198,13 @@ async function aiGemini(env, prompt, ms, maxTok) {
   const r = await aiFetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: AI_SYSTEM }] }, contents: [{ role: "user", parts: [{ text: prompt }] }],
-                           generationConfig: { temperature: 0.2, maxOutputTokens: maxTok } }) }, ms);
+                           generationConfig: { temperature: 0.2, maxOutputTokens: maxTok,
+                             ...(/2\.5/.test(model) ? { thinkingConfig: { thinkingBudget: aiNum(env, "GEMINI_THINKING_BUDGET", 512, true) } } : {}) } }) }, ms);
   if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
-  return { text: ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((x) => x.text || "").join("").trim(), model };
+  const c0 = (j.candidates && j.candidates[0]) || {};
+  const text = ((c0.content && c0.content.parts) || []).filter((x) => !x.thought).map((x) => x.text || "").join("").trim();
+  return { text: text && c0.finishReason === "MAX_TOKENS" ? text + "\n\n[jawaban terpotong – batas token]" : text, model };
 }
 async function aiOpenAI(url, key, model, prompt, ms, maxTok, extra) {
   const r = await aiFetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...(extra || {}) },
@@ -236,28 +246,80 @@ async function aiRoute(request, env, url) {
   if (!cors.configured) return aiJson({ ok: false, error: "AI_ALLOWED_ORIGIN belum diisi di Worker." }, 403, cors.headers);
   if (!cors.ok) return aiJson({ ok: false, error: "origin tidak diizinkan" }, 403, cors.headers);
   let body = {}; try { body = await request.json(); } catch (e) { /* kosong */ }
-  const sym = String((body && body.symbol) || "").toUpperCase();
-  if (!/^[A-Z0-9]{3,20}$/.test(sym)) return aiJson({ ok: false, error: "symbol tidak valid" }, 400, cors.headers);
+  const out = await aiRunSymbol(env, String((body && body.symbol) || ""));
+  return aiJson(out.body, out.status, cors.headers);
+}
+// v27: inti analisis dipakai bersama oleh dashboard (/api/ai/analyze) dan Telegram (/ai SYMBOL).
+async function aiRunSymbol(env, rawSym) {
+  const sym = String(rawSym || "").toUpperCase();
+  if (!/^[A-Z0-9]{3,20}$/.test(sym)) return { status: 400, body: { ok: false, error: "symbol tidak valid" } };
   // v26: TIDAK mem-parse state.json (±1 MB) agar muat batas CPU 10 ms paket Free; prompt diambil langsung.
   const now = Date.now();
   const pr = await fetch(`${base(env)}/data/prompts/${sym}.md?t=${Math.floor(now / 60000)}`).catch(() => null);
-  if (!pr || !pr.ok) return aiJson({ ok: false, error: `Prompt ${sym} belum siap / tidak ada di dashboard.` }, 404, cors.headers);
+  if (!pr || !pr.ok) return { status: 404, body: { ok: false, error: `Prompt ${sym} belum siap / tidak ada di dashboard.` } };
   const prompt = (await pr.text()).trim(), maxChars = aiNum(env, "AI_MAX_PROMPT_CHARS", AI_DEFAULTS.MAX_PROMPT_CHARS);
-  if (!prompt) return aiJson({ ok: false, error: "prompt kosong" }, 404, cors.headers);
-  if (prompt.length > maxChars) return aiJson({ ok: false, error: `Prompt terlalu panjang (${prompt.length} > ${maxChars} karakter).` }, 413, cors.headers);
+  if (!prompt) return { status: 404, body: { ok: false, error: "prompt kosong" } };
+  if (prompt.length > maxChars) return { status: 413, body: { ok: false, error: `Prompt terlalu panjang (${prompt.length} > ${maxChars} karakter).` } };
   const dig = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt)));
   const ckey = sym + ":" + Array.from(dig.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""), hit = aiMem.cache.get(ckey);
-  if (hit) return aiJson({ ...hit, cached: true }, 200, cors.headers);                      // prompt sama = jawaban sama, gratis
+  if (hit) return { status: 200, body: { ...hit, cached: true } };                          // prompt sama = jawaban sama, gratis
   const minMs = aiNum(env, "AI_MIN_INTERVAL_S", AI_DEFAULTS.MIN_INTERVAL_S, true) * 1000, lastT = aiMem.last.get(sym) || 0;
-  if (now - lastT < minMs) return aiJson({ ok: false, error: `Tunggu ${Math.ceil((minMs - (now - lastT)) / 1000)} detik sebelum analisis ${sym} berikutnya.` }, 429, cors.headers);
+  if (now - lastT < minMs) return { status: 429, body: { ok: false, error: `Tunggu ${Math.ceil((minMs - (now - lastT)) / 1000)} detik sebelum analisis ${sym} berikutnya.` } };
   aiMem.hits = aiMem.hits.filter((t) => now - t < 3600000);
   const hourly = aiNum(env, "AI_HOURLY_LIMIT", AI_DEFAULTS.HOURLY_LIMIT);
-  if (aiMem.hits.length >= hourly) return aiJson({ ok: false, error: `Batas ${hourly} analisis AI per jam tercapai. Gunakan tombol Salin Prompt.` }, 429, cors.headers);
+  if (aiMem.hits.length >= hourly) return { status: 429, body: { ok: false, error: `Batas ${hourly} analisis AI per jam tercapai. Gunakan tombol Salin Prompt.` } };
   aiMem.last.set(sym, now); aiMem.hits.push(now);                                          // dihitung sebelum memanggil AI agar kuota terlindungi
   const res = await aiAnalyze(env, prompt);
-  if (res.ok) { aiMem.cache.set(ckey, res); if (aiMem.cache.size > 24) aiMem.cache.delete(aiMem.cache.keys().next().value); }
-  return aiJson(res, res.ok ? 200 : 502, cors.headers);
+  if (res.ok) { res.symbol = sym; res.ts = now; aiMem.cache.set(ckey, res); if (aiMem.cache.size > 24) aiMem.cache.delete(aiMem.cache.keys().next().value); }
+  return { status: res.ok ? 200 : 502, body: res };
 }
+
+// ---- v27: kirim jawaban AI panjang ke Telegram (dipecah, markdown sederhana -> HTML) ----
+const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function mdToTgHtml(chunk) {
+  return chunk.split("\n").map((line) => {
+    let l = escHtml(line);
+    const h = l.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+    if (h) return `<b>${h[1].replace(/\*\*/g, "")}</b>`;
+    l = l.replace(/^(\s*)[*-]\s+/, "$1• ");
+    l = l.replace(/\*\*([^*\n]+?)\*\*/g, "<b>$1</b>").replace(/`([^`\n]+?)`/g, "<code>$1</code>");
+    return l;
+  }).join("\n");
+}
+function splitText(text, max) {
+  const out = []; let cur = "";
+  for (const line of String(text).split("\n")) {
+    if ((cur + "\n" + line).length > max && cur) { out.push(cur); cur = ""; }
+    let l = line;
+    while (l.length > max) { out.push(l.slice(0, max)); l = l.slice(max); }
+    cur = cur ? cur + "\n" + l : l;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+async function replyLong(env, chatId, text) {
+  const parts = splitText(text, 3500);
+  for (let i = 0; i < parts.length; i++) {
+    const tag = parts.length > 1 ? `(${i + 1}/${parts.length})\n` : "";
+    const r = await tg(env, "sendMessage", { chat_id: chatId, text: tag + mdToTgHtml(parts[i]), parse_mode: "HTML", disable_web_page_preview: true });
+    if (!r.ok) await tg(env, "sendMessage", { chat_id: chatId, text: (tag + parts[i]).slice(0, 4096), disable_web_page_preview: true });
+  }
+}
+async function tgAi(env, chatId, arg) {
+  if (!arg) return reply(env, chatId, "Format: <code>/ai btcusdt</code> (nama pair sesuai dashboard, mis. /ai xauusd).");
+  if (!aiEnabled(env)) return reply(env, chatId, "🔒 Fitur AI masih dikunci (Variable Worker AI_ENABLED bukan true).");
+  await tg(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => null);
+  const out = await aiRunSymbol(env, arg);
+  const b = out.body || {};
+  if (!b.ok) {
+    const tried = (b.tried || []).map((t) => `${t.provider}: ${t.ok ? "ok" : t.error}`).join(" · ");
+    return reply(env, chatId, `⚠️ ${escHtml(b.error || "Analisis AI gagal.")}${tried ? "\n<i>" + escHtml(tried) + "</i>" : ""}`);
+  }
+  const ts = new Date(((b.ts || Date.now()) / 1000 + 7 * 3600) * 1000).toISOString().slice(11, 16);
+  await replyLong(env, chatId, `🤖 Analisis AI ${String(arg).toUpperCase()} · ${b.provider}${b.cached ? " (cache)" : ""} · ${ts} WIB\n\n${b.text}\n\nAnalisis edukatif dari fakta engine, bukan nasihat keuangan.`);
+}
+
+const seenUpdates = new Set();
 
 export default {
   async scheduled(event, env, ctx) {
@@ -279,6 +341,11 @@ export default {
       if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) return new Response("forbidden", { status: 403 });
       const update = await request.json().catch(() => ({}));
       const msg = update.message;
+      // v27: Telegram bisa mengirim ulang update yang sama bila balasan lambat (mis. /ai) -> abaikan duplikat
+      if (update.update_id != null) {
+        if (seenUpdates.has(update.update_id)) return new Response("ok");
+        seenUpdates.add(update.update_id); if (seenUpdates.size > 200) seenUpdates.delete(seenUpdates.values().next().value);
+      }
       if (msg && typeof msg.text === "string" && msg.text.startsWith("/")) {
         try { await handle(env, msg); } catch (e) { /* jangan sampai Telegram mengulang terus */ }
       }
