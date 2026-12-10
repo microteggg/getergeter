@@ -1,4 +1,4 @@
-/* GETERGETER · Unified SMC/BOS/BBMA Quant Terminal v4
+/* GETERGETER · SMC Quant Terminal v1
    - Hanya MENAMPILKAN hasil engine (state.json, chart_*.json, prompts/*.md). Tidak ada perhitungan SMC
      ulang di browser: FVG, OB, swing, range box, EQH/EQL, MSS/CISD semuanya dibaca dari engine canonical.
    - Data live crypto: Binance USDⓈ-M Futures (REST fapi + WebSocket /market & /public).
@@ -63,13 +63,64 @@
   }
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
 
+  // ============================================================ VISUAL CONFIG
+  // Semua konfigurasi di bagian ini hanya memengaruhi gambar canvas. Engine canonical,
+  // state.json, jurnal, dan keputusan/sinyal tidak pernah ditulis atau dihitung ulang di browser.
+  const DEFAULT_INDICATORS = [
+    { id: "sma20", type: "SMA", period: 20, source: "close", color: "#ff9800", width: 1.3, style: "solid", visible: false },
+    { id: "sma50", type: "SMA", period: 50, source: "close", color: "#2962ff", width: 1.3, style: "solid", visible: false },
+    { id: "sma200", type: "SMA", period: 200, source: "close", color: "#9c27b0", width: 1.3, style: "solid", visible: false },
+    { id: "vwap", type: "VWAP", period: 20, source: "hlc3", color: "#f5b83d", width: 1.3, style: "solid", visible: false },
+  ];
+  const DEFAULT_SMC_STYLES = {
+    fvgBull: { label: "FVG Bullish", color: "#4f7dff", width: 1, style: "solid", visible: true, group: "fvg" },
+    fvgBear: { label: "FVG Bearish", color: "#ff9440", width: 1, style: "solid", visible: true, group: "fvg" },
+    obBull: { label: "Order Block Bullish", color: "#22c39a", width: 1, style: "solid", visible: true, group: "ob" },
+    obBear: { label: "Order Block Bearish", color: "#f0505f", width: 1, style: "solid", visible: true, group: "ob" },
+    range: { label: "Range High / Low", color: "#a678ff", width: 1, style: "dashed", visible: true, group: "range" },
+    equilibrium: { label: "Equilibrium 50%", color: "#a678ff", width: 1, style: "dotted", visible: true, group: "range" },
+    eqh: { label: "EQH / Buy-side Liquidity", color: "#f0505f", width: 1, style: "dotted", visible: true, group: "eq" },
+    eql: { label: "EQL / Sell-side Liquidity", color: "#22c39a", width: 1, style: "dotted", visible: true, group: "eq" },
+    swingHigh: { label: "Swing High", color: "#f0505f", width: 1, style: "solid", visible: true, group: "swings" },
+    swingLow: { label: "Swing Low", color: "#22c39a", width: 1, style: "solid", visible: true, group: "swings" },
+    bosBull: { label: "BOS / MSS Bullish", color: "#22c39a", width: 1.5, style: "solid", visible: true, group: "events" },
+    bosBear: { label: "BOS / MSS Bearish", color: "#f0505f", width: 1.5, style: "solid", visible: true, group: "events" },
+    cisdBull: { label: "CISD Bullish", color: "#4f7dff", width: 1.4, style: "dashed", visible: true, group: "events" },
+    cisdBear: { label: "CISD Bearish", color: "#ff9440", width: 1.4, style: "dashed", visible: true, group: "events" },
+  };
+  const DEFAULT_BBMA_LINES = {
+    bbUpper: { label: "BB Upper (20, 2)", color: "#7d8699", width: 1, style: "solid", visible: true },
+    bbMid: { label: "BB Mid / SMA 20", color: "#f5b83d", width: 1.2, style: "solid", visible: true },
+    bbLower: { label: "BB Lower (20, 2)", color: "#7d8699", width: 1, style: "solid", visible: true },
+    ema50: { label: "EMA 50", color: "#a678ff", width: 1.5, style: "solid", visible: true },
+    lwma5High: { label: "LWMA 5 High", color: "#f0505f", width: 1.2, style: "solid", visible: true },
+    lwma5Low: { label: "LWMA 5 Low", color: "#22c39a", width: 1.2, style: "solid", visible: true },
+    lwma10High: { label: "LWMA 10 High", color: "#ff9440", width: 1.2, style: "dashed", visible: true },
+    lwma10Low: { label: "LWMA 10 Low", color: "#4f7dff", width: 1.2, style: "dashed", visible: true },
+  };
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  function mergeStyleSet(base, saved) {
+    const out = clone(base), src = saved && typeof saved === "object" ? saved : {};
+    Object.keys(out).forEach((k) => { if (src[k] && typeof src[k] === "object") out[k] = Object.assign(out[k], src[k]); });
+    return out;
+  }
+  const savedLayers = Object.assign({ fvg: true, ob: true, near: true, hist: false, range: true, eq: true, swings: true, events: true, vol: true, ma: false, vwap: false, alerts: true }, LS.get("layers", {}));
+  let savedIndicators = LS.get("indicators", null);
+  if (!Array.isArray(savedIndicators)) {
+    savedIndicators = clone(DEFAULT_INDICATORS);
+    savedIndicators.forEach((x) => { if (x.type === "VWAP") x.visible = !!savedLayers.vwap; else x.visible = !!savedLayers.ma; });
+  }
+  savedIndicators = savedIndicators.filter((x) => x && typeof x === "object").slice(0, 12).map((x, i) => Object.assign({ id: "saved-" + i, type: "SMA", period: 20, source: "close", deviation: 2, color: "#4f7dff", width: 1.3, style: "solid", visible: true }, x));
+
   // ============================================================ GLOBAL STATE
   const G = {
     st: null, lastTs: 0, panes: [], active: 0, layout: LS.get("layout", 1),
-    layers: Object.assign({ fvg: true, ob: true, near: true, hist: false, range: true, eq: true, swings: true, events: true, vol: true, ma: false, vwap: false, alerts: true, signals: true }, LS.get("layers", {})),
-    strategy: LS.get("strategy", "SMC"),
+    layers: savedLayers,
     tab: LS.get("tab", "ringkas"), live: {}, mini: {}, flow: null, alerts: LS.get("alerts", []), journal: LS.get("journal", []),
-    replayPick: false, prompts: {}, colors: {},
+    replayPick: false, prompts: {}, colors: {}, indicators: savedIndicators,
+    smcStyles: mergeStyleSet(DEFAULT_SMC_STYLES, LS.get("smc_styles", null)),
+    bbma: { enabled: !!LS.get("bbma_enabled", false), lines: mergeStyleSet(DEFAULT_BBMA_LINES, LS.get("bbma_lines", null)) },
+    visualLegend: LS.get("visual_legend", true) !== false,
   };
   const isCrypto = (sym) => !!(G.st && G.st.pairs[sym] && G.st.pairs[sym].market === "crypto");
   const pairOf = (sym) => (G.st && G.st.pairs[sym]) || null;
@@ -207,7 +258,7 @@
   function mountPane(p) {
     const el = document.createElement("div");
     el.className = "pane";
-    el.innerHTML = `<canvas aria-label="Chart"></canvas><div class="pane-h"></div><div class="pane-leg"></div><div class="pane-msg" hidden></div>
+    el.innerHTML = `<canvas aria-label="Chart"></canvas><div class="pane-h"></div><div class="pane-leg"></div><div class="pane-ind-leg" aria-label="Legenda visual"></div><div class="pane-msg" hidden></div>
       <div class="pane-tools"><button type="button" data-z="out" title="Zoom out">−</button><button type="button" data-z="in" title="Zoom in">+</button><button type="button" data-z="reset" title="Reset">⤢</button></div>`;
     p.el = el; p.cv = el.querySelector("canvas"); p.ctx = p.cv.getContext("2d");
     el.querySelector(".pane-tools").addEventListener("click", (e) => {
@@ -228,7 +279,7 @@
     const p = AP();
     $("sym-btn").textContent = p.sym + " ▾";
     LS.set("sym", p.sym);
-     renderTfSeg(); renderTypeSeg(); renderSrcSeg(); renderStrategySeg(); renderWatch(); flowStart(p.sym); renderPanels();
+    renderTfSeg(); renderTypeSeg(); renderSrcSeg(); renderWatch(); flowStart(p.sym); renderPanels();
     $("fp-link").href = `footprint.html?symbol=${encodeURIComponent(p.sym)}&src=${p.src === "fut" ? "futures" : "spot"}`;
     $("fp-link").hidden = !isCrypto(p.sym);
     $("replay-btn").classList.toggle("on", !!p.replay || G.replayPick);
@@ -271,7 +322,7 @@
     markDirty(p);
     if (p === AP()) renderPanels();
   }
-  function reindex(p) { p.idx = new Map(p.candles.map((k, i) => [k.t, i])); p.haKey = ""; }
+  function reindex(p) { p.idx = new Map(p.candles.map((k, i) => [k.t, i])); p.haKey = ""; p.indCache = null; }
 
   function subscribePane(p) {
     if (!isCrypto(p.sym)) return;
@@ -311,7 +362,7 @@
     if (!p.el) return;
     const pr = pairOf(p.sym);
     const srcLab = p.src === "fut" ? "Binance Futures" : pr && pr.market === "crypto" ? "Engine · Spot" : `Engine · ${(G.st && G.st.sources && G.st.sources.twelvedata && (G.st.sources.twelvedata.symbols || []).includes(p.sym)) ? "Twelve Data" : "RealMarketAPI"}`;
-    p.el.querySelector(".pane-h").innerHTML = `<b>${esc(p.sym)}</b><span>${esc(p.tf)}</span><span class="tag ${p.src === "fut" ? "fut" : ""}">${esc(srcLab)}</span><span class="tag">${esc(G.strategy)}</span>` +
+    p.el.querySelector(".pane-h").innerHTML = `<b>${esc(p.sym)}</b><span>${esc(p.tf)}</span><span class="tag ${p.src === "fut" ? "fut" : ""}">${esc(srcLab)}</span>` +
       (p.type !== "candle" ? `<span class="tag">${p.type === "ha" ? "Heikin Ashi" : "Line"}</span>` : "") + (p.replay ? `<span class="tag" style="border-color:var(--yel);color:var(--yel)">REPLAY</span>` : "");
   }
   function paneMsg(p, txt) { const m = p.el && p.el.querySelector(".pane-msg"); if (!m) return; m.hidden = !txt; m.textContent = txt || ""; }
@@ -357,54 +408,6 @@
     return out;
   }
 
-  function strategyOf(p, name) {
-    const all = p.eng && p.eng.strategies;
-    return all && all[String(name || G.strategy).toLowerCase()] || null;
-  }
-  function drawSeries(ctx, p, n, a, b, Yy, arr, color, width, dash) {
-    if (!arr || !arr.length) return;
-    ctx.strokeStyle = color; ctx.lineWidth = width || 1; ctx.setLineDash(dash || []);
-    ctx.beginPath(); let started = false;
-    for (let i = a; i <= b && i < arr.length; i++) {
-      const value = arr[i]; if (value == null || !isFinite(value)) { started = false; continue; }
-      const x = xOf(p, i, n), y = Yy(value);
-      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
-    }
-    ctx.stroke(); ctx.setLineDash([]);
-  }
-  function drawBbma(ctx, p, n, a, b, Yy) {
-    const bbma = strategyOf(p, "BBMA"), lines = bbma && bbma.lines;
-    if (!lines) return;
-    drawSeries(ctx, p, n, a, b, Yy, lines.bb_upper, G.colors.pur, 1.1);
-    drawSeries(ctx, p, n, a, b, Yy, lines.bb_mid, G.colors.muted, 1, [4, 3]);
-    drawSeries(ctx, p, n, a, b, Yy, lines.bb_lower, G.colors.pur, 1.1);
-    drawSeries(ctx, p, n, a, b, Yy, lines.ema50, G.colors.yel, 1.5);
-    drawSeries(ctx, p, n, a, b, Yy, lines.ma5_high, G.colors.up, 1);
-    drawSeries(ctx, p, n, a, b, Yy, lines.ma10_high, hexA(G.colors.up, .55), 1);
-    drawSeries(ctx, p, n, a, b, Yy, lines.ma5_low, G.colors.dn, 1);
-    drawSeries(ctx, p, n, a, b, Yy, lines.ma10_low, hexA(G.colors.dn, .55), 1);
-  }
-  function drawStrategySignals(ctx, p, n, a, b, Yy, pw, replayT) {
-    if (!G.layers.signals || G.strategy === "SMC") return;
-    const payload = strategyOf(p), signals = payload && payload.signals || [];
-    const visible = signals.filter((s) => (!replayT || s.t <= replayT) && p.idx.has(s.t));
-    visible.forEach((s) => {
-      const i = p.idx.get(s.t); if (i < a || i > b) return;
-      const buy = s.signal === "BUY", x = xOf(p, i, n), y = Yy(s.entry);
-      ctx.fillStyle = buy ? G.colors.up : G.colors.dn;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 6, y + (buy ? 10 : -10)); ctx.lineTo(x + 6, y + (buy ? 10 : -10)); ctx.closePath(); ctx.fill();
-      txt(ctx, s.signal, x, y + (buy ? 17 : -17), ctx.fillStyle, { align: "center", size: 9.5, bold: true });
-    });
-    const latest = visible.length ? visible[visible.length - 1] : null;
-    if (!latest) return;
-    [[latest.entry, "ENTRY", G.colors.acc], [latest.sl, "SL", G.colors.dn], [latest.tp2, "TP", G.colors.up]].forEach(([price, label, color]) => {
-      const y = Math.round(Yy(price)) + .5; if (y < 0 || y > p.Y.mainB) return;
-      ctx.strokeStyle = hexA(color, .8); ctx.lineWidth = 1; ctx.setLineDash(label === "ENTRY" ? [] : [5, 4]);
-      ctx.beginPath(); ctx.moveTo(Math.max(0, xOf(p, p.idx.get(latest.t), n)), y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
-      txt(ctx, `${label} ${fx(price, digitsOf(p.sym, price))}`, pw - 4, y - 7, color, { align: "right", size: 9.5, bold: true });
-    });
-  }
-
   // ============================================================ CHART DRAW
   let rafOn = false;
   function markDirty(p) { p.dirty = true; if (!rafOn) { rafOn = true; requestAnimationFrame(frame); } }
@@ -439,6 +442,76 @@
     p.ha = out; p.haKey = key; return out;
   }
   function sma(c, n, i) { if (i + 1 < n) return null; let s = 0; for (let j = i - n + 1; j <= i; j++) s += c[j].c; return s / n; }
+  const dashFor = (s) => s === "dashed" ? [8, 5] : s === "dotted" ? [2, 4] : s === "dashdot" ? [9, 4, 2, 4] : [];
+  function strokeStyle(ctx, cfg) {
+    ctx.strokeStyle = cfg.color || "#888888";
+    ctx.lineWidth = Math.max(0.5, Math.min(6, +(cfg.width || 1)));
+    ctx.setLineDash(dashFor(cfg.style));
+  }
+  function sourceValue(k, source) {
+    if (source === "open") return k.o; if (source === "high") return k.h; if (source === "low") return k.l;
+    if (source === "hl2") return (k.h + k.l) / 2; if (source === "hlc3") return (k.h + k.l + k.c) / 3;
+    return k.c;
+  }
+  function maSeries(c, type, period, source) {
+    period = Math.max(1, Math.min(500, Math.round(+period || 1)));
+    const out = new Array(c.length).fill(null), vals = c.map((k) => sourceValue(k, source));
+    if (type === "EMA") {
+      const alpha = 2 / (period + 1); let e = null, seed = 0;
+      for (let i = 0; i < vals.length; i++) { seed += vals[i]; if (i === period - 1) e = seed / period; else if (i >= period) e = alpha * vals[i] + (1 - alpha) * e; if (i >= period - 1) out[i] = e; }
+      return out;
+    }
+    if (type === "WMA") {
+      const den = period * (period + 1) / 2;
+      for (let i = period - 1; i < vals.length; i++) { let s = 0; for (let j = 0; j < period; j++) s += vals[i - period + 1 + j] * (j + 1); out[i] = s / den; }
+      return out;
+    }
+    let sum = 0;
+    for (let i = 0; i < vals.length; i++) { sum += vals[i]; if (i >= period) sum -= vals[i - period]; if (i >= period - 1) out[i] = sum / period; }
+    return out;
+  }
+  function bandsSeries(c, period, source, deviation) {
+    period = Math.max(2, Math.min(500, Math.round(+period || 20))); deviation = Math.max(0.1, Math.min(10, +(deviation || 2)));
+    const mid = maSeries(c, "SMA", period, source), upper = new Array(c.length).fill(null), lower = new Array(c.length).fill(null), vals = c.map((k) => sourceValue(k, source));
+    let sum = 0, sq = 0;
+    for (let i = 0; i < vals.length; i++) {
+      sum += vals[i]; sq += vals[i] * vals[i];
+      if (i >= period) { sum -= vals[i - period]; sq -= vals[i - period] * vals[i - period]; }
+      if (i >= period - 1) { const mean = sum / period, sd = Math.sqrt(Math.max(0, sq / period - mean * mean)); upper[i] = mean + deviation * sd; lower[i] = mean - deviation * sd; }
+    }
+    return { upper, mid, lower };
+  }
+  function vwapSeries(c) {
+    const out = new Array(c.length).fill(null); let day = null, pv = 0, vv = 0;
+    for (let i = 0; i < c.length; i++) { const k = c[i], d = Math.floor(k.t / 86400); if (d !== day) { day = d; pv = 0; vv = 0; } const vol = +k.v || 0; pv += sourceValue(k, "hlc3") * vol; vv += vol; out[i] = vv ? pv / vv : null; }
+    return out;
+  }
+  function cacheFor(p) {
+    const c = p.candles, z = c[c.length - 1] || {}, key = `${c.length}:${c[0] ? c[0].t : 0}:${z.t || 0}:${z.o || 0}:${z.h || 0}:${z.l || 0}:${z.c || 0}:${z.v || 0}`;
+    if (!p.indCache || p.indCache.key !== key) p.indCache = { key, map: new Map() };
+    return p.indCache.map;
+  }
+  function indicatorData(p, ind) {
+    const key = [ind.type, ind.period, ind.source, ind.deviation || 2].join(":"), cache = cacheFor(p);
+    if (cache.has(key)) return cache.get(key);
+    let out;
+    if (ind.type === "VWAP") out = vwapSeries(p.candles);
+    else if (ind.type === "BBANDS") out = bandsSeries(p.candles, ind.period, ind.source, ind.deviation || 2);
+    else out = maSeries(p.candles, ind.type, ind.period, ind.source);
+    cache.set(key, out); return out;
+  }
+  function drawSeries(ctx, p, arr, a, b, n, Yy, cfg) {
+    if (!arr || !cfg.visible) return;
+    ctx.save(); strokeStyle(ctx, cfg); ctx.beginPath(); let started = false;
+    for (let i = Math.max(0, a); i <= b; i++) { const val = arr[i]; if (val == null || !isFinite(val)) { started = false; continue; } const x = xOf(p, i, n), y = Yy(val); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y); }
+    ctx.stroke(); ctx.restore();
+  }
+  function bbmaData(p) {
+    const bb = indicatorData(p, { type: "BBANDS", period: 20, source: "close", deviation: 2 });
+    return { bbUpper: bb.upper, bbMid: bb.mid, bbLower: bb.lower, ema50: indicatorData(p, { type: "EMA", period: 50, source: "close" }),
+      lwma5High: indicatorData(p, { type: "WMA", period: 5, source: "high" }), lwma5Low: indicatorData(p, { type: "WMA", period: 5, source: "low" }),
+      lwma10High: indicatorData(p, { type: "WMA", period: 10, source: "high" }), lwma10Low: indicatorData(p, { type: "WMA", period: 10, source: "low" }) };
+  }
   function niceStep(range, target) { const raw = range / target, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag; }
 
   function draw(p) {
@@ -446,8 +519,10 @@
     if (!ctx || !W || !H) return;
     ctx.setTransform(p.dpr, 0, 0, p.dpr, 0, 0);
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-    const n = visN(p);
-    if (!n) { legend(p, null); return; }
+    const n = visN(p), visualLegend = [], visualSeen = new Set();
+    const addVisual = (key, label, cfg, value) => { if (!cfg || !cfg.visible || visualSeen.has(key)) return; visualSeen.add(key); visualLegend.push({ key, label, color: cfg.color, width: cfg.width, style: cfg.style, value }); };
+    const smcStyle = (key) => { const s = G.smcStyles[key]; return s && s.visible && G.layers[s.group] ? s : null; };
+    if (!n) { legend(p, null); updateVisualLegend(p, []); return; }
     const src = p.type === "ha" ? heikin(p) : p.candles;
     const pw = plotW(p), total = H - TIMEH, L = G.layers;
     const hasVol = L.vol && p.candles[n - 1].v != null;
@@ -492,21 +567,24 @@
     const snap = snapOf(p.sym, p.tf);
 
     // ---- Range box (engine canonical) ----
-    if (G.strategy === "SMC" && L.range && snap && snap.range_box && !p.replay) {
+    const rangeStyle = smcStyle("range"), equilibriumStyle = smcStyle("equilibrium");
+    if ((rangeStyle || equilibriumStyle) && snap && snap.range_box && !p.replay) {
       const rb = snap.range_box, sw = snap.swings || [];
       const t0 = sw.length ? sw[Math.max(0, sw.length - 12)].t : p.candles[a].t;
       const x0 = Math.max(0, xT(t0)), y0 = Yy(rb.high), y1 = Yy(rb.low);
-      ctx.fillStyle = hexA(C.pur, 0.06); ctx.fillRect(x0, y0, pw - x0, y1 - y0);
-      ctx.setLineDash([6, 4]); ctx.strokeStyle = hexA(C.pur, 0.7); ctx.lineWidth = 1;
-      [[rb.high, "Range H"], [rb.eq, "EQ 50%"], [rb.low, "Range L"]].forEach(([pr, lab]) => {
+      ctx.fillStyle = hexA((rangeStyle || equilibriumStyle).color, 0.06); ctx.fillRect(x0, y0, pw - x0, y1 - y0);
+      [[rb.high, "Range H", rangeStyle], [rb.eq, "EQ 50%", equilibriumStyle], [rb.low, "Range L", rangeStyle]].forEach(([pr, lab, sty]) => {
+        if (!sty) return; strokeStyle(ctx, sty);
         const y = Math.round(Yy(pr)) + 0.5; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(pw, y); ctx.stroke();
-        txt(ctx, lab, pw - 4, y - 7, hexA(C.pur, 0.95), { align: "right", size: 9.5 });
+        txt(ctx, lab, pw - 4, y - 7, sty.color, { align: "right", size: 9.5 });
       });
       ctx.setLineDash([]);
+      if (rangeStyle) addVisual("range", rangeStyle.label, rangeStyle);
+      if (equilibriumStyle) addVisual("equilibrium", equilibriumStyle.label, equilibriumStyle);
     }
 
     // ---- FVG / OB ----
-    if (G.strategy === "SMC" && (L.fvg || L.ob || L.hist)) {
+    if (L.fvg || L.ob || L.hist) {
       const zs = zonesFor(p);
       let histCount = 0;
       let allow = null;                         // tampilan ringkas: N zona aktif terdekat per jenis+arah
@@ -525,7 +603,9 @@
         if (replayT != null && z.t > replayT) continue;
         let alive = z.active, endT = z.endT;
         if (replayT != null && z.known) { alive = !endT || endT > replayT; if (alive) endT = null; }
-        if (alive && !(z.kind === "FVG" ? L.fvg : L.ob)) continue;
+        const styleKey = z.kind === "FVG" ? (z.dir === "bull" ? "fvgBull" : "fvgBear") : (z.dir === "bull" ? "obBull" : "obBear");
+        const zoneStyle = smcStyle(styleKey);
+        if (!zoneStyle) continue;
         if (alive && allow && !allow.has(z)) continue;
         if (!alive) { if (!L.hist || histCount > 40) continue; histCount++; }
         const x0 = xT(z.t) - v.sp / 2;
@@ -533,48 +613,42 @@
         if (x1 < 0 || x0 > pw) continue;
         const y0 = Yy(z.top), y1 = Yy(z.bottom);
         if (y1 < 0 || y0 > mainB) continue;
-        const bull = z.dir === "bull";
-        const base = z.kind === "FVG" ? (bull ? C.acc : C.org) : (bull ? C.up : C.dn);
+        const bull = z.dir === "bull", base = zoneStyle.color;
         ctx.globalAlpha = alive ? 1 : 0.45;
         ctx.fillStyle = hexA(base, z.kind === "FVG" ? 0.13 : 0.16); ctx.fillRect(x0, y0, x1 - x0, Math.max(1, y1 - y0));
-        ctx.strokeStyle = hexA(base, 0.75); ctx.lineWidth = 1; ctx.setLineDash(alive ? [] : [3, 3]);
+        strokeStyle(ctx, zoneStyle); ctx.strokeStyle = hexA(base, 0.82); if (!alive && zoneStyle.style === "solid") ctx.setLineDash([3, 3]);
         ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, x1 - x0, Math.max(1, y1 - y0)); ctx.setLineDash([]);
         if (y1 - y0 >= 9 && x1 - x0 > 40) {
           const lab = (bull ? "Bull " : "Bear ") + (z.kind === "OB" ? (z.breaker ? "Breaker" : z.mitigation ? "Mitigation" : "OB") : z.ifvg ? "IFVG" : "FVG") + (alive ? "" : " · " + (z.status || ""));
           txt(ctx, lab, Math.min(x1, pw) - 4, (y0 + y1) / 2, C.fg, { align: "right", size: 9.5 });
         }
+        addVisual(styleKey, zoneStyle.label, zoneStyle);
         ctx.globalAlpha = 1;
       }
     }
     // ---- EQH / EQL ----
-    if (G.strategy === "SMC" && L.eq && snap && !p.replay) {
+    if (L.eq && snap && !p.replay) {
       (snap.equal_highs || []).concat((snap.equal_lows || []).map((x) => Object.assign({ low: true }, x))).forEach((e) => {
+        const sk = e.low ? "eql" : "eqh", sty = smcStyle(sk); if (!sty) return;
         const y = Math.round(Yy(e.price)) + 0.5; if (y < 0 || y > mainB) return;
-        ctx.setLineDash([2, 3]); ctx.strokeStyle = C.muted; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
-        txt(ctx, (e.low ? "EQL" : "EQH") + " ×" + e.count, 6, y - 7, C.muted, { size: 9.5 });
+        strokeStyle(ctx, sty); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
+        txt(ctx, (e.low ? "EQL" : "EQH") + " ×" + e.count, 6, y - 7, sty.color, { size: 9.5 });
+        addVisual(sk, sty.label, sty);
       });
     }
-    // ---- MA / VWAP (tampilan) ----
-    if (L.ma) [[20, "#ff9800"], [50, "#2962ff"], [200, "#9c27b0"]].forEach(([len, col]) => {
-      ctx.strokeStyle = col; ctx.lineWidth = 1.3; ctx.beginPath(); let st = false;
-      for (let i = Math.max(a, len - 1); i <= b; i++) { const m = sma(p.candles, len, i); if (m == null) continue; const x = xOf(p, i, n), y = Yy(m); if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y); }
-      ctx.stroke();
+    // ---- indikator standar & BBMA (visual browser; tidak memengaruhi canonical) ----
+    G.indicators.filter((ind) => ind.visible).forEach((ind) => {
+      const data = indicatorData(p, ind), base = `${ind.type}${ind.type === "VWAP" ? " harian" : " " + ind.period} ${ind.source || ""}`.trim();
+      if (ind.type === "BBANDS") {
+        const parts = [["upper", "Upper"], ["mid", "Mid"], ["lower", "Lower"]];
+        parts.forEach(([k, lab]) => drawSeries(ctx, p, data[k], a, b, n, Yy, ind));
+        addVisual(ind.id, `${base} (3 garis)`, ind, data.mid[n - 1]);
+      } else { drawSeries(ctx, p, data, a, b, n, Yy, ind); addVisual(ind.id, base, ind, data[n - 1]); }
     });
-    if (L.vwap && hasVol && TF_SEC[p.tf] < 86400) {
-      let day = -1, pv = 0, vv = 0; ctx.strokeStyle = C.yel; ctx.lineWidth = 1.3; ctx.beginPath(); let st = false;
-      const startI = Math.max(0, a - Math.ceil(86400 / TF_SEC[p.tf]));
-      for (let i = startI; i <= b; i++) {
-        const k = p.candles[i], dd = Math.floor(k.t / 86400);
-        if (dd !== day) { day = dd; pv = 0; vv = 0; st = false; }
-        pv += ((k.h + k.l + k.c) / 3) * (k.v || 0); vv += k.v || 0;
-        if (i < a || !vv) continue;
-        const x = xOf(p, i, n), y = Yy(pv / vv);
-        if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+    if (G.bbma.enabled) {
+      const bd = bbmaData(p);
+      Object.entries(G.bbma.lines).forEach(([key, cfg]) => { if (!cfg.visible) return; drawSeries(ctx, p, bd[key], a, b, n, Yy, cfg); addVisual("bbma-" + key, cfg.label, cfg, bd[key][n - 1]); });
     }
-
-    if (G.strategy === "BBMA") drawBbma(ctx, p, n, a, b, Yy);
 
     // ---- candles ----
     const bw = Math.max(1, Math.min(v.sp * 0.72, v.sp - 1));
@@ -592,26 +666,29 @@
       }
       ctx.globalAlpha = 1;
     }
-    drawStrategySignals(ctx, p, n, a, b, Yy, pw, replayT);
     // ---- swings ----
-    if (G.strategy === "SMC" && L.swings && snap && !p.replay) {
+    if (L.swings && snap && !p.replay) {
       (snap.swings || []).slice(-30).forEach((s) => {
         const i = idxAtTime(p, s.t, n); if (i < a || i > b || p.candles[i].t !== s.t) return;
-        const x = xOf(p, i, n), hi = s.type === "HIGH", y = Yy(s.price) + (hi ? -6 : 6);
+        const x = xOf(p, i, n), hi = s.type === "HIGH", sk = hi ? "swingHigh" : "swingLow", sty = smcStyle(sk); if (!sty) return;
+        const y = Yy(s.price) + (hi ? -6 : 6), sz = 3 + Math.max(1, +sty.width || 1);
         const swept = /sweep/.test(s.status || ""), broken = /broken|pending/.test(s.status || "");
-        ctx.fillStyle = swept ? C.yel : broken ? C.muted : hi ? C.dn : C.up;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 4, y + (hi ? -7 : 7)); ctx.lineTo(x + 4, y + (hi ? -7 : 7)); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = swept ? C.yel : broken ? C.muted : sty.color;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - sz, y + (hi ? -(sz + 3) : sz + 3)); ctx.lineTo(x + sz, y + (hi ? -(sz + 3) : sz + 3)); ctx.closePath(); ctx.fill();
         if (v.sp >= 5 && (swept || broken)) txt(ctx, swept ? "sweep" + (s.sweep_age != null ? "(" + s.sweep_age + "c)" : "") : s.status, x, y + (hi ? -15 : 15), ctx.fillStyle, { align: "center", size: 9 });
+        addVisual(sk, sty.label, sty);
       });
     }
     // ---- MSS / CISD ----
-    if (G.strategy === "SMC" && L.events && p.eng && !p.replay) {
+    if (L.events && p.eng && !p.replay) {
       (p.eng.events || []).forEach((e) => {
         const x1 = xT(e.t), x0 = Math.max(0, x1 - 30 * v.sp); if (x1 < 0) return;
-        const y = Math.round(Yy(e.level)) + 0.5, col = e.dir === "bull" ? C.up : C.dn;
-        ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.setLineDash(e.label === "CISD" ? [5, 3] : []);
+        const cisd = e.label === "CISD", sk = cisd ? (e.dir === "bull" ? "cisdBull" : "cisdBear") : (e.dir === "bull" ? "bosBull" : "bosBear"), sty = smcStyle(sk); if (!sty) return;
+        const y = Math.round(Yy(e.level)) + 0.5, col = sty.color;
+        strokeStyle(ctx, sty);
         ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
         txt(ctx, e.label + (e.dir === "bull" ? " ▲" : " ▼"), x1 - 4, e.dir === "bull" ? y - 8 : y + 8, col, { align: "right", size: 10, bold: true });
+        addVisual(sk, sty.label, sty);
       });
     }
     // ---- alert lines ----
@@ -659,6 +736,7 @@
       ctx.fillStyle = C.fg; ctx.fillRect(x - tw / 2, total + 1, tw, TIMEH - 2); txt(ctx, tl, x, total + 11, C.bg, { align: "center" });
       legend(p, i, src, d);
     } else legend(p, n - 1, src, d);
+    updateVisualLegend(p, visualLegend, d);
     if (p.replay) { $("rp-time").textContent = wib(p.candles[n - 1].t, "full") + " WIB · " + (n) + "/" + p.candles.length; }
   }
   function txt(ctx, s, x, y, col, o) {
@@ -673,6 +751,12 @@
       return `rgba(${r},${g},${b},${a})`;
     }
     return col;
+  }
+  function updateVisualLegend(p, items, d) {
+    const el = p.el && p.el.querySelector(".pane-ind-leg"); if (!el) return;
+    el.hidden = !G.visualLegend || !items.length;
+    if (el.hidden) { el.innerHTML = ""; return; }
+    el.innerHTML = items.slice(0, 18).map((x) => `<span class="vleg" style="color:${esc(x.color || "#888")}"><i class="${esc(x.style || "solid")}" style="border-top-width:${Math.max(1, Math.min(5, +(x.width || 1)))}px"></i><span>${esc(x.label)}${x.value != null && isFinite(x.value) ? " " + fx(x.value, d) : ""}</span></span>`).join("");
   }
   let legKey = new WeakMap();
   function legend(p, i, src, d) {
@@ -832,7 +916,6 @@
     $("tf-seg").innerHTML = tfsFor(p.sym).map((t) => `<button type="button" role="tab" aria-selected="${t === p.tf}" class="${t === p.tf ? "on" : ""}" data-v="${t}">${t}</button>`).join("");
   }
   function renderTypeSeg() { const p = AP(); $("type-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === p.type)); }
-  function renderStrategySeg() { $("strategy-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === G.strategy)); }
   function renderSrcSeg() {
     const p = AP(), cr = isCrypto(p.sym);
     $("src-seg").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.src); b.disabled = !cr && b.dataset.v === "fut"; });
@@ -846,15 +929,74 @@
   }
   function setPaneTf(tf) { const p = AP(); if (p.tf === tf) return; p.tf = tf; savePanes(); loadPane(p); onActiveChanged(); }
 
+  // ============================================================ VISUAL SETTINGS UI
+  const lineStyleOptions = (v) => [["solid", "Solid"], ["dashed", "Putus"], ["dotted", "Titik"], ["dashdot", "Putus-titik"]].map(([x, t]) => `<option value="${x}" ${v === x ? "selected" : ""}>${t}</option>`).join("");
+  function fixedStyleRow(key, cfg, kind) {
+    return `<div class="style-row" data-style-key="${esc(key)}" data-style-kind="${kind}"><div class="style-name">${esc(cfg.label)}<small>${esc(cfg.group ? "Layer " + cfg.group : "BBMA visual")}</small></div>
+      <input type="color" data-field="color" value="${esc(cfg.color)}" aria-label="Warna ${esc(cfg.label)}"><input type="number" data-field="width" min="0.5" max="6" step="0.5" value="${esc(cfg.width)}" aria-label="Ketebalan ${esc(cfg.label)}">
+      <select data-field="style" aria-label="Jenis garis ${esc(cfg.label)}">${lineStyleOptions(cfg.style)}</select><label class="vis-check" title="Tampilkan"><input type="checkbox" data-field="visible" ${cfg.visible ? "checked" : ""}> tampil</label></div>`;
+  }
+  function indicatorRow(ind) {
+    const types = ["SMA", "EMA", "WMA", "BBANDS", "VWAP"].map((x) => `<option ${ind.type === x ? "selected" : ""}>${x}</option>`).join("");
+    const sources = [["close", "Close"], ["open", "Open"], ["high", "High"], ["low", "Low"], ["hl2", "HL2"], ["hlc3", "HLC3"]].map(([x, t]) => `<option value="${x}" ${ind.source === x ? "selected" : ""}>${t}</option>`).join("");
+    return `<div class="style-row ind-row" data-ind-id="${esc(ind.id)}"><label class="vis-check"><input type="checkbox" data-field="visible" ${ind.visible ? "checked" : ""} aria-label="Tampilkan indikator"></label>
+      <select data-field="type" aria-label="Jenis indikator">${types}</select><input type="number" data-field="period" min="1" max="500" value="${esc(ind.period || 20)}" ${ind.type === "VWAP" ? "disabled" : ""} aria-label="Periode">
+      <select data-field="source" ${ind.type === "VWAP" ? "disabled" : ""} aria-label="Sumber harga">${sources}</select><input type="color" data-field="color" value="${esc(ind.color)}" aria-label="Warna">
+      <input type="number" data-field="width" min="0.5" max="6" step="0.5" value="${esc(ind.width)}" aria-label="Ketebalan"><select data-field="style" aria-label="Jenis garis">${lineStyleOptions(ind.style)}</select>
+      <button type="button" class="del-style" data-del-ind="${esc(ind.id)}" title="Hapus indikator">×</button></div>`;
+  }
+  function renderVisualSettings() {
+    const pop = $("layers-pop"); if (!pop) return;
+    const tab = G.visualTab || "umum";
+    pop.querySelectorAll("[data-vtab]").forEach((b) => b.classList.toggle("on", b.dataset.vtab === tab));
+    pop.querySelectorAll("[data-vsec]").forEach((s) => (s.hidden = s.dataset.vsec !== tab));
+    pop.querySelectorAll("input[data-l]").forEach((el) => (el.checked = !!G.layers[el.dataset.l]));
+    $("visual-legend").checked = G.visualLegend; $("bbma-enabled").checked = G.bbma.enabled;
+    $("std-list").innerHTML = G.indicators.length ? G.indicators.map(indicatorRow).join("") : `<p class="muted">Belum ada indikator standar. Gunakan tombol + Tambah.</p>`;
+    $("smc-style-list").innerHTML = Object.entries(G.smcStyles).map(([k, v]) => fixedStyleRow(k, v, "smc")).join("");
+    $("bbma-style-list").innerHTML = Object.entries(G.bbma.lines).map(([k, v]) => fixedStyleRow(k, v, "bbma")).join("");
+  }
+  function persistVisual() {
+    LS.set("indicators", G.indicators); LS.set("smc_styles", G.smcStyles); LS.set("bbma_enabled", G.bbma.enabled); LS.set("bbma_lines", G.bbma.lines); LS.set("visual_legend", G.visualLegend);
+    G.panes.forEach((p) => { p.indCache = null; markDirty(p); });
+    if (["smc", "bos", "bbma"].includes(G.tab)) renderPanels();
+  }
+  function bindVisualSettings() {
+    const pop = $("layers-pop");
+    pop.querySelector(".pop-tabs").addEventListener("click", (e) => { const t = e.target.dataset && e.target.dataset.vtab; if (!t) return; G.visualTab = t; renderVisualSettings(); });
+    $("visual-legend").addEventListener("change", (e) => { G.visualLegend = e.target.checked; persistVisual(); });
+    $("bbma-enabled").addEventListener("change", (e) => { G.bbma.enabled = e.target.checked; persistVisual(); });
+    $("ind-add").addEventListener("click", () => {
+      if (G.indicators.length >= 12) { toast("Maksimal 12 indikator visual agar chart tetap ringan."); return; }
+      const type = $("ind-type").value, period = Math.max(1, Math.min(500, +$("ind-period").value || 20)), source = $("ind-source").value;
+      const palette = { SMA: "#ff9800", EMA: "#a678ff", WMA: "#22c39a", BBANDS: "#7d8699", VWAP: "#f5b83d" };
+      G.indicators.push({ id: "ind-" + Date.now().toString(36), type, period, source, deviation: 2, color: palette[type] || "#4f7dff", width: 1.3, style: "solid", visible: true });
+      persistVisual(); renderVisualSettings();
+    });
+    $("std-list").addEventListener("change", (e) => {
+      const row = e.target.closest("[data-ind-id]"); if (!row || !e.target.dataset.field) return;
+      const ind = G.indicators.find((x) => x.id === row.dataset.indId); if (!ind) return; const f = e.target.dataset.field;
+      ind[f] = f === "visible" ? e.target.checked : ["period", "width"].includes(f) ? +e.target.value : e.target.value;
+      persistVisual(); if (f === "type") renderVisualSettings();
+    });
+    $("std-list").addEventListener("click", (e) => { const id = e.target.dataset && e.target.dataset.delInd; if (!id) return; G.indicators = G.indicators.filter((x) => x.id !== id); persistVisual(); renderVisualSettings(); });
+    pop.addEventListener("change", (e) => {
+      const row = e.target.closest("[data-style-key]"); if (!row || !e.target.dataset.field) return;
+      const set = row.dataset.styleKind === "smc" ? G.smcStyles : G.bbma.lines, cfg = set[row.dataset.styleKey]; if (!cfg) return; const f = e.target.dataset.field;
+      cfg[f] = f === "visible" ? e.target.checked : f === "width" ? +e.target.value : e.target.value; persistVisual();
+    });
+    $("ind-reset").addEventListener("click", () => { G.indicators = clone(DEFAULT_INDICATORS); persistVisual(); renderVisualSettings(); });
+    $("smc-reset").addEventListener("click", () => { G.smcStyles = clone(DEFAULT_SMC_STYLES); persistVisual(); renderVisualSettings(); });
+    $("bbma-reset").addEventListener("click", () => { G.bbma.lines = clone(DEFAULT_BBMA_LINES); persistVisual(); renderVisualSettings(); });
+  }
+  function showVisualTab(tab) {
+    G.visualTab = tab; renderVisualSettings();
+    const btn = $("layers-btn"), pop = $("layers-pop"), r = btn.getBoundingClientRect();
+    pop.hidden = false; pop.style.top = Math.round(r.bottom + 6) + "px"; pop.style.left = Math.round(Math.max(6, Math.min(window.innerWidth - pop.offsetWidth - 6, r.left))) + "px";
+  }
+
   function bindTop() {
     $("tf-seg").addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) setPaneTf(v); });
-    $("strategy-seg").addEventListener("click", (e) => {
-      const value = e.target.dataset && e.target.dataset.v;
-      if (!value || !["SMC", "BOS", "BBMA"].includes(value)) return;
-      G.strategy = value; LS.set("strategy", value); renderStrategySeg();
-      G.panes.forEach((p) => { paneHeader(p); markDirty(p); });
-      if (G.tab === "strategi") loadExtra(AP().sym, false); renderPanels();
-    });
     $("type-seg").addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; const p = AP(); p.type = v; LS.set("type", v); savePanes(); paneHeader(p); renderTypeSeg(); markDirty(p); });
     $("src-seg").addEventListener("click", (e) => {
       const v = e.target.dataset && e.target.dataset.v; if (!v || e.target.disabled) return;
@@ -889,13 +1031,14 @@
         if (onOpen) onOpen();
       });
     };
-    pop("layers-btn", "layers-pop");
+    pop("layers-btn", "layers-pop", renderVisualSettings);
     pop("sym-btn", "sym-pop", () => { $("sym-search").value = ""; renderSymList(); $("sym-search").focus(); });
     document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) document.querySelectorAll(".pop").forEach((x) => (x.hidden = true)); });
     $("layers-pop").querySelectorAll("input[data-l]").forEach((el) => {
       el.checked = !!G.layers[el.dataset.l];
       el.addEventListener("change", () => { G.layers[el.dataset.l] = el.checked; LS.set("layers", G.layers); G.panes.forEach(markDirty); });
     });
+    bindVisualSettings();
     $("sym-search").addEventListener("input", renderSymList);
     $("sym-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = $("sym-list").querySelector("button"); if (b) b.click(); } });
     $("sym-list").addEventListener("click", (e) => { const b = e.target.closest("button[data-s]"); if (!b) return; $("sym-pop").hidden = true; setPaneSym(b.dataset.s); });
@@ -1141,13 +1284,13 @@
   }
 
   // ============================================================ PANELS (SMC / MTF / AI / STATUS)
-  const TABS = ["ringkas", "strategi", "smc", "mtf", "flow", "event", "riwayat", "alert", "journal", "ai", "status"];
+  const TABS = ["ringkas", "smc", "bos", "bbma", "mtf", "flow", "event", "riwayat", "alert", "journal", "ai", "status"];
   function setTab(t) {
     if (!TABS.includes(t)) t = "ringkas";
     G.tab = t; LS.set("tab", t);
     $("side-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     TABS.forEach((x) => ($("tab-" + x).hidden = x !== t));
-    if (t === "event" || t === "riwayat" || t === "strategi") loadExtra(AP().sym, false);
+    if (t === "event" || t === "riwayat") loadExtra(AP().sym, false);
     renderPanels();
   }
   function renderPanels() {
@@ -1155,13 +1298,16 @@
     const t = G.tab;
     const ae = document.activeElement;
     if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && $("tab-" + t) && $("tab-" + t).contains(ae)) return;   // jangan hapus isian/kotak salin yang sedang dipakai
-    if (t === "ringkas") renderRingkas(); else if (t === "strategi") renderStrategyPanel(); else if (t === "event") renderEvents(); else if (t === "riwayat") renderRiwayat(); else if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
+    if (t === "ringkas") renderRingkas(); else if (t === "event") renderEvents(); else if (t === "riwayat") renderRiwayat(); else if (t === "smc") renderSmc(); else if (t === "bos") renderBos(); else if (t === "bbma") renderBbma(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
     else if (t === "alert") renderAlerts(); else if (t === "journal") renderJournal(); else if (t === "ai") renderAi(); else renderStatus();
   }
   const dirCls = (s) => (/bull/i.test(s || "") ? "up" : /bear/i.test(s || "") ? "dn" : "");
+  function styleLegend(keys, set) {
+    return `<div class="legend-grid">${keys.map((k) => { const s = set[k]; return `<div class="legend-item" style="color:${esc(s.color)};opacity:${s.visible ? 1 : .45}"><i class="${esc(s.style)}" style="border-top-width:${Math.max(1, +(s.width || 1))}px"></i><span>${esc(s.label)}${s.visible ? "" : " (sembunyi)"}</span></div>`; }).join("")}</div>`;
+  }
   function renderSmc() {
     const p = AP(), el = $("tab-smc"), pr = pairOf(p.sym), a = snapOf(p.sym, p.tf), tfa = pr && pr.tf[p.tf];
-    if (!a) { el.innerHTML = `<h3>SMC/ICT canonical · ${esc(p.sym)} ${esc(p.tf)}</h3><p class="muted">${esc((tfa && (tfa.smc_error || tfa.reason)) || "Belum tersedia untuk timeframe ini.")}</p>`; return; }
+    if (!a) { el.innerHTML = `<h3>SMC/ICT canonical · ${esc(p.sym)} ${esc(p.tf)}</h3><p class="muted">${esc((tfa && (tfa.smc_error || tfa.reason)) || "Belum tersedia untuk timeframe ini.")}</p><div class="btn-row"><button type="button" class="btn ghost" data-open-visual="smcbos">Atur visual SMC/BOS</button></div>`; el.querySelector("[data-open-visual]").addEventListener("click", (e) => { e.stopPropagation(); showVisualTab("smcbos"); }); return; }
     const d = digitsOf(p.sym, pr.price), rb = a.range_box, v = a.volatility || {}, ref = a.reference || {};
     const rbStat = (s, age) => esc(s) + (age != null ? ` (${age}c)` : "");
     let h = `<h3>SMC/ICT canonical · ${esc(p.sym)} ${esc(p.tf)}</h3>
@@ -1181,8 +1327,35 @@
     const sig = [a.turtle_soup ? "Turtle Soup: " + a.turtle_soup : null, a.mss ? a.mss.summary : null, a.cisd ? a.cisd.summary : null].filter(Boolean);
     if (sig.length) h += `<h4>Sinyal struktur segar</h4>` + sig.map((s) => `<div class="note">${esc(s)}</div>`).join("");
     if (ref.dealing_range) h += `<h4>Referensi</h4><div class="note">${esc(ref.dealing_range)}</div>${ref.nearest_high ? `<div class="row"><span>Nearest high</span><span>${esc(ref.nearest_high)}</span></div>` : ""}${ref.nearest_low ? `<div class="row"><span>Nearest low</span><span>${esc(ref.nearest_low)}</span></div>` : ""}`;
-    h += `<p class="muted">Semua fakta di atas berasal dari engine canonical (update ${wib(G.st.updated_ts, "full")} WIB). Terminal tidak menghitung ulang logika SMC.</p>`;
+    h += `<h4>Legenda visual SMC</h4>${styleLegend(["fvgBull", "fvgBear", "obBull", "obBear", "range", "equilibrium", "eqh", "eql", "swingHigh", "swingLow"], G.smcStyles)}
+      <div class="btn-row"><button type="button" class="btn ghost" data-open-visual="smcbos">Atur warna &amp; garis SMC/BOS</button></div>
+      <p class="muted">Semua fakta di atas berasal dari engine canonical (update ${wib(G.st.updated_ts, "full")} WIB). Terminal hanya mengubah tampilan dan tidak menghitung ulang logika SMC.</p>`;
     el.innerHTML = h;
+    el.querySelector("[data-open-visual]").addEventListener("click", (e) => { e.stopPropagation(); showVisualTab("smcbos"); });
+  }
+  function renderBos() {
+    const p = AP(), el = $("tab-bos"), d = digitsOf(p.sym, (pairOf(p.sym) || {}).price), events = p.eng && p.eng.events ? p.eng.events.slice().reverse() : [];
+    const rows = events.slice(0, 20).map((e) => `<tr><td>${wib(e.t, "full")}</td><td class="${e.dir === "bull" ? "up" : "dn"}"><b>${esc(e.label || e.type || "BOS")}</b> ${e.dir === "bull" ? "▲" : "▼"}</td><td>${fx(e.level, d)}</td></tr>`).join("");
+    el.innerHTML = `<h3>BOS / MSS / CISD canonical · ${esc(p.sym)} ${esc(p.tf)}</h3>
+      <div class="note">Garis di chart berasal dari event engine canonical. Pengaturan di tab ini hanya mengubah visibilitas dan gaya visual—tidak mengubah syarat close-confirmed, pivot, arah, maupun sinyal.</div>
+      <h4>Legenda garis</h4>${styleLegend(["bosBull", "bosBear", "cisdBull", "cisdBear"], G.smcStyles)}
+      <div class="btn-row"><button type="button" class="btn ghost" data-open-visual="smcbos">Atur visual BOS</button></div>
+      <h4>Event terbaru</h4>${rows ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>WIB</th><th>Event</th><th>Level</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">Belum ada event BOS/MSS/CISD pada payload chart ${esc(p.tf)}.</p>`}`;
+    el.querySelector("[data-open-visual]").addEventListener("click", (e) => { e.stopPropagation(); showVisualTab("smcbos"); });
+  }
+  function renderBbma() {
+    const p = AP(), el = $("tab-bbma"), n = p.candles.length, d = digitsOf(p.sym, n ? p.candles[n - 1].c : (pairOf(p.sym) || {}).price);
+    const formulas = { bbUpper: "SMA20 + 2σ", bbMid: "SMA20 close", bbLower: "SMA20 − 2σ", ema50: "EMA50 close", lwma5High: "LWMA5 high", lwma5Low: "LWMA5 low", lwma10High: "LWMA10 high", lwma10Low: "LWMA10 low" };
+    const bd = n ? bbmaData(p) : {}, rows = Object.entries(G.bbma.lines).map(([k, s]) => `<tr><td><span style="color:${esc(s.color)}">●</span> ${esc(s.label)}</td><td>${esc(formulas[k])}</td><td>${n && bd[k] && bd[k][n - 1] != null ? fx(bd[k][n - 1], d) : "-"}</td><td>${s.visible ? "tampil" : "sembunyi"}</td></tr>`).join("");
+    el.innerHTML = `<h3>BBMA Oma Ally · ${esc(p.sym)} ${esc(p.tf)}</h3>
+      <label class="bbma-master"><input type="checkbox" id="bbma-tab-enabled" ${G.bbma.enabled ? "checked" : ""}> Tampilkan seluruh preset BBMA pada chart</label>
+      <div class="note"><b>Keterangan garis:</b> BB Upper/Lower membentuk batas volatilitas Bollinger Bands; BB Mid adalah SMA20; EMA50 menunjukkan arah menengah; LWMA 5 High/Low dan LWMA 10 High/Low membentuk kelompok MA cepat pada harga high/low.</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Garis</th><th>Rumus</th><th>Nilai kini</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <h4>Legenda BBMA</h4>${styleLegend(Object.keys(G.bbma.lines), G.bbma.lines)}
+      <div class="btn-row"><button type="button" class="btn ghost" data-open-visual="bbma">Atur setiap garis BBMA</button></div>
+      <p class="muted">BBMA dihitung di browser sebagai overlay visual dan tidak ikut menentukan fakta/sinyal SMC canonical.</p>`;
+    $("bbma-tab-enabled").addEventListener("change", (e) => { G.bbma.enabled = e.target.checked; persistVisual(); });
+    el.querySelector("[data-open-visual]").addEventListener("click", (e) => { e.stopPropagation(); showVisualTab("bbma"); });
   }
   function renderMtf() {
     const p = AP(), el = $("tab-mtf"), pr = pairOf(p.sym); if (!pr) return;
@@ -1349,9 +1522,9 @@
     const X = G.extra[sym] || (G.extra[sym] = {});
     if (X.busy || (X.done && !force)) return X;
     X.busy = true;
-    const [mon, jr, sj] = await Promise.all([getJSON(`data/monitor_${sym}.json`).catch(() => null), getJSON(`data/journal_${sym}.json`).catch(() => null), getJSON(`data/strategy_journal_${sym}.json`).catch(() => null)]);
-    X.mon = mon; X.journal = jr; X.strategyJournal = sj; X.done = true; X.busy = false;
-    if (AP() && AP().sym === sym && (G.tab === "event" || G.tab === "riwayat" || G.tab === "strategi")) renderPanels();
+    const [mon, jr] = await Promise.all([getJSON(`data/monitor_${sym}.json`).catch(() => null), getJSON(`data/journal_${sym}.json`).catch(() => null)]);
+    X.mon = mon; X.journal = jr; X.done = true; X.busy = false;
+    if (AP() && AP().sym === sym && (G.tab === "event" || G.tab === "riwayat")) renderPanels();
     return X;
   }
   function centerOnTime(t) {
@@ -1363,57 +1536,6 @@
   function jumpTf(tf, t) {
     const p = AP();
     if (tf && tf !== p.tf && tfsFor(p.sym).includes(tf)) { setPaneTf(tf); setTimeout(() => centerOnTime(t), 1500); } else centerOnTime(t);
-  }
-  function strategyStats(rows) {
-    const done = rows.filter((r) => r.status === "WIN" || r.status === "LOSS"), wins = done.filter((r) => r.result_r > 0);
-    const gw = wins.reduce((s, r) => s + r.result_r, 0), gl = -done.filter((r) => r.result_r < 0).reduce((s, r) => s + r.result_r, 0), net = gw - gl;
-    let eq = 0, peak = 0, dd = 0, loss = 0, maxLoss = 0;
-    done.slice().sort((a, b) => (a.exit_t || 0) - (b.exit_t || 0)).forEach((r) => { eq += r.result_r; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); loss = r.result_r < 0 ? loss + 1 : 0; maxLoss = Math.max(maxLoss, loss); });
-    return { total: rows.length, closed: done.length, open: rows.length - done.length, wr: done.length ? 100 * wins.length / done.length : null,
-      net, exp: done.length ? net / done.length : null, pf: gl ? gw / gl : null, dd, maxLoss };
-  }
-  function renderStrategyPanel() {
-    const p = AP(), el = $("tab-strategi"), pr = pairOf(p.sym), mode = G.strategy, allMeta = pr && pr.strategies || {}, meta = allMeta[mode.toLowerCase()] || {};
-    const X = G.extra[p.sym];
-    if (mode === "SMC") {
-      el.innerHTML = `<h3>Dashboard strategi · SMC canonical</h3><div class="big">${sigB("ANALYSIS")}</div>
-        <div class="note">SMC menampilkan fakta canonical tanpa keputusan BUY/SELL. Pilih <b>BOS</b> atau <b>BBMA</b> pada pemilih di atas chart untuk melihat sinyal dan rekap paper.</div>
-        <p class="muted">Pemilih hanya mengganti layer dan panel dashboard; logika SMC canonical tidak dihitung ulang atau diubah.</p>`;
-      return;
-    }
-    if (!X || !X.done) { el.innerHTML = `<h3>Dashboard strategi · ${esc(mode)}</h3><p class="muted">Memuat jurnal strategi…</p>`; loadExtra(p.sym, false); return; }
-    const J = X.strategyJournal, source = LS.get("strategy_source", "paper");
-    let rows = J && J.signals ? J.signals.filter((r) => r.family === mode && (source === "all" || r.source === source)) : [];
-    const st = strategyStats(rows), buySt = strategyStats(rows.filter((r) => r.signal === "BUY")), sellSt = strategyStats(rows.filter((r) => r.signal === "SELL")), d = digitsOf(p.sym, pr && pr.price);
-    let current = null, note = meta.note || "";
-    if (mode === "BOS") current = meta.latest_signal || null;
-    else current = (meta.timeframes || {})[p.tf] || null;
-    const curSignal = mode === "BBMA" ? (current && current.signal) : (meta.signal || "WAIT");
-    let h = `<h3>Dashboard strategi · ${esc(mode)} · ${esc(p.sym)}</h3>
-      <div class="big">${sigB(curSignal || "WAIT")}<span>${mode === "BBMA" && current && current.setup ? esc(current.setup) : ""}</span></div>
-      <div class="muted">Chart ${esc(p.tf)} · ${esc(note)}</div>`;
-    if (mode === "BOS") {
-      const rules = meta.rules || [];
-      h += rules.length ? `<h4>Aturan aktif</h4>` + rules.map((r) => `<div class="row"><span>${esc(r.key)}</span><span>${esc(r.tf)} · ${esc(r.scope)} · ${esc(r.status)}</span></div>`).join("") : `<div class="note warn">Tidak ada aturan BOS tervalidasi yang diaktifkan untuk pair ini.</div>`;
-      if (current) h += `<div class="note"><b>Sinyal terakhir ${esc(current.signal)} · ${esc(current.strategy)}</b><div>Entry ${fx(current.entry, d)} · SL ${fx(current.sl, d)} · TP ${fx(current.tp2, d)} · RR ${current.rr}</div><div class="muted">${wib(current.close_t, "full")} WIB · H4 aligned ${current.h4_aligned ? "ya" : "tidak"} · displacement ${current.displacement ? "ya" : "tidak"}</div></div>`;
-    } else if (current) {
-      const v = current.values || {};
-      h += `<div class="kv"><div><small>Setup saat ini</small><b>${esc(current.setup || "WAIT")}</b></div><div><small>Trend BBMA</small><b>${esc(current.trend || "-")}</b></div>
-        <div><small>BB upper / lower</small><b>${fx(v.bb_upper, d)} / ${fx(v.bb_lower, d)}</b></div><div><small>EMA50</small><b>${fx(v.ema50, d)}</b></div></div>`;
-    } else h += `<div class="note warn">BBMA tersedia pada M15, H1, dan H4. Pilih salah satu timeframe tersebut.</div>`;
-    h += `<h4>Rekap hasil ${source === "paper" ? "paper/forward" : source === "historical" ? "historis rekonstruksi" : "gabungan"}</h4>
-      <div class="btn-row"><select id="strat-source" aria-label="Sumber rekap"><option value="paper" ${source === "paper" ? "selected" : ""}>Paper/forward</option><option value="historical" ${source === "historical" ? "selected" : ""}>Historis rekonstruksi</option><option value="all" ${source === "all" ? "selected" : ""}>Gabungan</option></select><button type="button" class="btn ghost" id="strat-csv">⬇ CSV</button></div>
-      <div class="kv"><div><small>Sinyal (selesai/open)</small><b>${st.total} (${st.closed}/${st.open})</b></div><div><small>Win rate</small><b>${st.wr == null ? "-" : st.wr.toFixed(1) + "%"}</b></div>
-      <div><small>Net / Expectancy</small><b class="${st.net >= 0 ? "up" : "dn"}">${st.net.toFixed(2)}R / ${st.exp == null ? "-" : st.exp.toFixed(3) + "R"}</b></div><div><small>PF / Max DD</small><b>${st.pf == null ? "-" : st.pf.toFixed(2)} / <span class="dn">${st.dd.toFixed(2)}R</span></b></div></div>
-      <div class="row"><span>Losing streak maksimum</span><span>${st.maxLoss}</span></div>
-      <div class="row"><span>BUY: sinyal / win rate / Net R</span><span>${buySt.total} / ${buySt.wr == null ? "-" : buySt.wr.toFixed(1) + "%"} / <b class="${buySt.net >= 0 ? "up" : "dn"}">${buySt.net.toFixed(2)}R</b></span></div>
-      <div class="row"><span>SELL: sinyal / win rate / Net R</span><span>${sellSt.total} / ${sellSt.wr == null ? "-" : sellSt.wr.toFixed(1) + "%"} / <b class="${sellSt.net >= 0 ? "up" : "dn"}">${sellSt.net.toFixed(2)}R</b></span></div>
-      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>WIB</th><th>Strategi</th><th>Sinyal</th><th>Entry/SL/TP</th><th>Hasil</th></tr></thead><tbody>${rows.slice().reverse().slice(0, 150).map((r) => `<tr class="click" data-t="${r.t}" data-tf="${esc(r.tf)}"><td>${wib(r.close_t, "full")}</td><td>${esc(r.strategy)}<div class="muted">${esc(r.model || r.setup || "")}</div></td><td>${sigB(r.signal)}</td><td>${fx(r.entry, d)}<div class="muted">${fx(r.sl, d)} / ${fx(r.tp2, d)}</div></td><td>${r.status === "OPEN" ? '<span class="muted">OPEN</span>' : `<b class="${r.result_r > 0 ? "up" : "dn"}">${r.result_r > 0 ? "+" : ""}${r.result_r}R</b>${r.ambig ? " ⚠" : ""}`}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Belum ada sinyal untuk filter ini.</p>`}
-      <div class="note warn">Paper journal memakai OHLC close dari provider; spread, slippage, komisi, dan urutan tick tidak tersedia. Jika SL dan TP tersentuh pada candle yang sama, hasil dihitung LOSS.</div>`;
-    el.innerHTML = h;
-    $("strat-source").addEventListener("change", (e) => { LS.set("strategy_source", e.target.value); renderStrategyPanel(); });
-    $("strat-csv").addEventListener("click", () => csvDl(`strategi_${p.sym}_${mode}_${source}.csv`, ["waktu_wib", "symbol", "family", "strategy", "tf", "signal", "entry", "sl", "tp", "rr", "source", "status", "result_r", "ambig"], rows.map((r) => [wib(r.close_t, "full"), r.symbol, r.family, r.strategy, r.tf, r.signal, r.entry, r.sl, r.tp2, r.rr, r.source, r.status, r.result_r, r.ambig])));
-    el.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => jumpTf(tr.dataset.tf, +tr.dataset.t)));
   }
   function renderRingkas() {
     const p = AP(), el = $("tab-ringkas"), pr = pairOf(p.sym); if (!pr) return;
@@ -1554,7 +1676,7 @@
       const changed = st.updated_ts !== G.lastTs;
       G.st = st; G.lastTs = st.updated_ts;
       if (first) {
-        buildPanes(); renderLayoutSeg(); renderStrategySeg(); renderWatch(); syncMini(); setTab(G.tab);
+        buildPanes(); renderLayoutSeg(); renderWatch(); syncMini(); setTab(G.tab);
         await Promise.all(G.panes.map((p) => loadPane(p)));
         onActiveChanged();
       } else if (changed) {
@@ -1590,4 +1712,3 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   window.__GT = G;   // debug di konsol
 })();
-
