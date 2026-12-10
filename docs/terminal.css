@@ -25,6 +25,8 @@ button,select,input,textarea{font:inherit;color:inherit}
 .seg{display:inline-flex;background:var(--bg3);border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .seg button{background:transparent;border:0;padding:5px 9px;cursor:pointer;min-height:32px;font-weight:600;font-size:12px}
 .seg button.on{background:var(--acc);color:#fff}
+.strategy-seg button[data-v="BOS"].on{background:var(--yel);color:#111}
+.strategy-seg button[data-v="BBMA"].on{background:var(--pur);color:#fff}
 .seg button:disabled{opacity:.35;cursor:not-allowed}
 .tbtn{background:var(--bg3);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;min-height:32px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--fg);white-space:nowrap}
 .tbtn.on{border-color:var(--acc);color:var(--acc)}
@@ -155,3 +157,4 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .sig.BUY{background:rgba(38,166,154,.2);color:var(--up)}.sig.SELL{background:rgba(239,83,80,.2);color:var(--dn)}
 #ai-manual textarea{width:100%;box-sizing:border-box;font:11px/1.4 ui-monospace,Menlo,monospace;min-height:140px;user-select:text;-webkit-user-select:text}
 .tab-body select{max-width:100%;background:var(--bg3);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px}
+

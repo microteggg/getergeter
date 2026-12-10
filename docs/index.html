@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0e14">
 <meta name="robots" content="noindex,nofollow">
 <title>GETERGETER · SMC Quant Terminal</title>
-<link rel="stylesheet" href="terminal.css?v=3">
+<link rel="stylesheet" href="terminal.css?v=4">
 </head>
 <body>
 <div id="app" class="app">
@@ -16,6 +16,11 @@
     <div class="tb-group">
       <button type="button" class="sym-btn" id="sym-btn" title="Ganti pair (pane aktif)">BTCUSDT ▾</button>
       <div class="seg" id="tf-seg" role="tablist" aria-label="Timeframe"></div>
+      <div class="seg strategy-seg" id="strategy-seg" role="tablist" aria-label="Indikator atau strategi">
+        <button type="button" data-v="SMC" title="Fakta SMC/ICT canonical">SMC</button>
+        <button type="button" data-v="BOS" title="Direct BOS paper signals">BOS</button>
+        <button type="button" data-v="BBMA" title="Analisis BBMA eksperimental">BBMA</button>
+      </div>
     </div>
     <div class="tb-group">
       <div class="seg" id="type-seg" aria-label="Jenis chart">
@@ -59,6 +64,7 @@
     <label><input type="checkbox" data-l="ma"> MA 20 / 50 / 200</label>
     <label><input type="checkbox" data-l="vwap"> VWAP harian (UTC)</label>
     <label><input type="checkbox" data-l="alerts" checked> Garis alert harga</label>
+    <label><input type="checkbox" data-l="signals" checked> Sinyal BUY/SELL + Entry/SL/TP</label>
   </div>
 
   <!-- symbol picker -->
@@ -95,6 +101,7 @@
     <aside class="side" id="side">
       <nav class="tabs" id="side-tabs" role="tablist">
         <button type="button" data-t="ringkas" class="on">Ringkas</button>
+        <button type="button" data-t="strategi">Strategi</button>
         <button type="button" data-t="smc">SMC</button>
         <button type="button" data-t="mtf">MTF</button>
         <button type="button" data-t="flow">Flow</button>
@@ -106,6 +113,7 @@
         <button type="button" data-t="status">Status</button>
       </nav>
       <section class="tab-body" id="tab-ringkas"></section>
+      <section class="tab-body" id="tab-strategi" hidden></section>
       <section class="tab-body" id="tab-smc" hidden></section>
       <section class="tab-body" id="tab-mtf" hidden></section>
       <section class="tab-body" id="tab-flow" hidden></section>
@@ -127,6 +135,7 @@
   <div class="toast-wrap" id="toasts" aria-live="polite"></div>
 </div>
 <script src="config.js?v=28"></script>
-<script src="terminal.js?v=3"></script>
+<script src="terminal.js?v=4"></script>
 </body>
 </html>
+

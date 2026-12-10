@@ -1,4 +1,4 @@
-/* GETERGETER · SMC Quant Terminal v1
+/* GETERGETER · Unified SMC/BOS/BBMA Quant Terminal v4
    - Hanya MENAMPILKAN hasil engine (state.json, chart_*.json, prompts/*.md). Tidak ada perhitungan SMC
      ulang di browser: FVG, OB, swing, range box, EQH/EQL, MSS/CISD semuanya dibaca dari engine canonical.
    - Data live crypto: Binance USDⓈ-M Futures (REST fapi + WebSocket /market & /public).
@@ -66,7 +66,8 @@
   // ============================================================ GLOBAL STATE
   const G = {
     st: null, lastTs: 0, panes: [], active: 0, layout: LS.get("layout", 1),
-    layers: Object.assign({ fvg: true, ob: true, near: true, hist: false, range: true, eq: true, swings: true, events: true, vol: true, ma: false, vwap: false, alerts: true }, LS.get("layers", {})),
+    layers: Object.assign({ fvg: true, ob: true, near: true, hist: false, range: true, eq: true, swings: true, events: true, vol: true, ma: false, vwap: false, alerts: true, signals: true }, LS.get("layers", {})),
+    strategy: LS.get("strategy", "SMC"),
     tab: LS.get("tab", "ringkas"), live: {}, mini: {}, flow: null, alerts: LS.get("alerts", []), journal: LS.get("journal", []),
     replayPick: false, prompts: {}, colors: {},
   };
@@ -227,7 +228,7 @@
     const p = AP();
     $("sym-btn").textContent = p.sym + " ▾";
     LS.set("sym", p.sym);
-    renderTfSeg(); renderTypeSeg(); renderSrcSeg(); renderWatch(); flowStart(p.sym); renderPanels();
+     renderTfSeg(); renderTypeSeg(); renderSrcSeg(); renderStrategySeg(); renderWatch(); flowStart(p.sym); renderPanels();
     $("fp-link").href = `footprint.html?symbol=${encodeURIComponent(p.sym)}&src=${p.src === "fut" ? "futures" : "spot"}`;
     $("fp-link").hidden = !isCrypto(p.sym);
     $("replay-btn").classList.toggle("on", !!p.replay || G.replayPick);
@@ -310,7 +311,7 @@
     if (!p.el) return;
     const pr = pairOf(p.sym);
     const srcLab = p.src === "fut" ? "Binance Futures" : pr && pr.market === "crypto" ? "Engine · Spot" : `Engine · ${(G.st && G.st.sources && G.st.sources.twelvedata && (G.st.sources.twelvedata.symbols || []).includes(p.sym)) ? "Twelve Data" : "RealMarketAPI"}`;
-    p.el.querySelector(".pane-h").innerHTML = `<b>${esc(p.sym)}</b><span>${esc(p.tf)}</span><span class="tag ${p.src === "fut" ? "fut" : ""}">${esc(srcLab)}</span>` +
+    p.el.querySelector(".pane-h").innerHTML = `<b>${esc(p.sym)}</b><span>${esc(p.tf)}</span><span class="tag ${p.src === "fut" ? "fut" : ""}">${esc(srcLab)}</span><span class="tag">${esc(G.strategy)}</span>` +
       (p.type !== "candle" ? `<span class="tag">${p.type === "ha" ? "Heikin Ashi" : "Line"}</span>` : "") + (p.replay ? `<span class="tag" style="border-color:var(--yel);color:var(--yel)">REPLAY</span>` : "");
   }
   function paneMsg(p, txt) { const m = p.el && p.el.querySelector(".pane-msg"); if (!m) return; m.hidden = !txt; m.textContent = txt || ""; }
@@ -354,6 +355,54 @@
     (eng.fvg || []).forEach((z) => add(z, "FVG")); (eng.fvg_mit || []).forEach((z) => add(z, "FVG"));
     (eng.ob || []).forEach((z) => add(z, "OB")); (eng.ob_mit || []).forEach((z) => add(z, "OB"));
     return out;
+  }
+
+  function strategyOf(p, name) {
+    const all = p.eng && p.eng.strategies;
+    return all && all[String(name || G.strategy).toLowerCase()] || null;
+  }
+  function drawSeries(ctx, p, n, a, b, Yy, arr, color, width, dash) {
+    if (!arr || !arr.length) return;
+    ctx.strokeStyle = color; ctx.lineWidth = width || 1; ctx.setLineDash(dash || []);
+    ctx.beginPath(); let started = false;
+    for (let i = a; i <= b && i < arr.length; i++) {
+      const value = arr[i]; if (value == null || !isFinite(value)) { started = false; continue; }
+      const x = xOf(p, i, n), y = Yy(value);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  function drawBbma(ctx, p, n, a, b, Yy) {
+    const bbma = strategyOf(p, "BBMA"), lines = bbma && bbma.lines;
+    if (!lines) return;
+    drawSeries(ctx, p, n, a, b, Yy, lines.bb_upper, G.colors.pur, 1.1);
+    drawSeries(ctx, p, n, a, b, Yy, lines.bb_mid, G.colors.muted, 1, [4, 3]);
+    drawSeries(ctx, p, n, a, b, Yy, lines.bb_lower, G.colors.pur, 1.1);
+    drawSeries(ctx, p, n, a, b, Yy, lines.ema50, G.colors.yel, 1.5);
+    drawSeries(ctx, p, n, a, b, Yy, lines.ma5_high, G.colors.up, 1);
+    drawSeries(ctx, p, n, a, b, Yy, lines.ma10_high, hexA(G.colors.up, .55), 1);
+    drawSeries(ctx, p, n, a, b, Yy, lines.ma5_low, G.colors.dn, 1);
+    drawSeries(ctx, p, n, a, b, Yy, lines.ma10_low, hexA(G.colors.dn, .55), 1);
+  }
+  function drawStrategySignals(ctx, p, n, a, b, Yy, pw, replayT) {
+    if (!G.layers.signals || G.strategy === "SMC") return;
+    const payload = strategyOf(p), signals = payload && payload.signals || [];
+    const visible = signals.filter((s) => (!replayT || s.t <= replayT) && p.idx.has(s.t));
+    visible.forEach((s) => {
+      const i = p.idx.get(s.t); if (i < a || i > b) return;
+      const buy = s.signal === "BUY", x = xOf(p, i, n), y = Yy(s.entry);
+      ctx.fillStyle = buy ? G.colors.up : G.colors.dn;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 6, y + (buy ? 10 : -10)); ctx.lineTo(x + 6, y + (buy ? 10 : -10)); ctx.closePath(); ctx.fill();
+      txt(ctx, s.signal, x, y + (buy ? 17 : -17), ctx.fillStyle, { align: "center", size: 9.5, bold: true });
+    });
+    const latest = visible.length ? visible[visible.length - 1] : null;
+    if (!latest) return;
+    [[latest.entry, "ENTRY", G.colors.acc], [latest.sl, "SL", G.colors.dn], [latest.tp2, "TP", G.colors.up]].forEach(([price, label, color]) => {
+      const y = Math.round(Yy(price)) + .5; if (y < 0 || y > p.Y.mainB) return;
+      ctx.strokeStyle = hexA(color, .8); ctx.lineWidth = 1; ctx.setLineDash(label === "ENTRY" ? [] : [5, 4]);
+      ctx.beginPath(); ctx.moveTo(Math.max(0, xOf(p, p.idx.get(latest.t), n)), y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
+      txt(ctx, `${label} ${fx(price, digitsOf(p.sym, price))}`, pw - 4, y - 7, color, { align: "right", size: 9.5, bold: true });
+    });
   }
 
   // ============================================================ CHART DRAW
@@ -443,7 +492,7 @@
     const snap = snapOf(p.sym, p.tf);
 
     // ---- Range box (engine canonical) ----
-    if (L.range && snap && snap.range_box && !p.replay) {
+    if (G.strategy === "SMC" && L.range && snap && snap.range_box && !p.replay) {
       const rb = snap.range_box, sw = snap.swings || [];
       const t0 = sw.length ? sw[Math.max(0, sw.length - 12)].t : p.candles[a].t;
       const x0 = Math.max(0, xT(t0)), y0 = Yy(rb.high), y1 = Yy(rb.low);
@@ -457,7 +506,7 @@
     }
 
     // ---- FVG / OB ----
-    if (L.fvg || L.ob || L.hist) {
+    if (G.strategy === "SMC" && (L.fvg || L.ob || L.hist)) {
       const zs = zonesFor(p);
       let histCount = 0;
       let allow = null;                         // tampilan ringkas: N zona aktif terdekat per jenis+arah
@@ -498,7 +547,7 @@
       }
     }
     // ---- EQH / EQL ----
-    if (L.eq && snap && !p.replay) {
+    if (G.strategy === "SMC" && L.eq && snap && !p.replay) {
       (snap.equal_highs || []).concat((snap.equal_lows || []).map((x) => Object.assign({ low: true }, x))).forEach((e) => {
         const y = Math.round(Yy(e.price)) + 0.5; if (y < 0 || y > mainB) return;
         ctx.setLineDash([2, 3]); ctx.strokeStyle = C.muted; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
@@ -525,6 +574,8 @@
       ctx.stroke();
     }
 
+    if (G.strategy === "BBMA") drawBbma(ctx, p, n, a, b, Yy);
+
     // ---- candles ----
     const bw = Math.max(1, Math.min(v.sp * 0.72, v.sp - 1));
     if (p.type === "line") {
@@ -541,8 +592,9 @@
       }
       ctx.globalAlpha = 1;
     }
+    drawStrategySignals(ctx, p, n, a, b, Yy, pw, replayT);
     // ---- swings ----
-    if (L.swings && snap && !p.replay) {
+    if (G.strategy === "SMC" && L.swings && snap && !p.replay) {
       (snap.swings || []).slice(-30).forEach((s) => {
         const i = idxAtTime(p, s.t, n); if (i < a || i > b || p.candles[i].t !== s.t) return;
         const x = xOf(p, i, n), hi = s.type === "HIGH", y = Yy(s.price) + (hi ? -6 : 6);
@@ -553,7 +605,7 @@
       });
     }
     // ---- MSS / CISD ----
-    if (L.events && p.eng && !p.replay) {
+    if (G.strategy === "SMC" && L.events && p.eng && !p.replay) {
       (p.eng.events || []).forEach((e) => {
         const x1 = xT(e.t), x0 = Math.max(0, x1 - 30 * v.sp); if (x1 < 0) return;
         const y = Math.round(Yy(e.level)) + 0.5, col = e.dir === "bull" ? C.up : C.dn;
@@ -780,6 +832,7 @@
     $("tf-seg").innerHTML = tfsFor(p.sym).map((t) => `<button type="button" role="tab" aria-selected="${t === p.tf}" class="${t === p.tf ? "on" : ""}" data-v="${t}">${t}</button>`).join("");
   }
   function renderTypeSeg() { const p = AP(); $("type-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === p.type)); }
+  function renderStrategySeg() { $("strategy-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === G.strategy)); }
   function renderSrcSeg() {
     const p = AP(), cr = isCrypto(p.sym);
     $("src-seg").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.v === p.src); b.disabled = !cr && b.dataset.v === "fut"; });
@@ -795,6 +848,13 @@
 
   function bindTop() {
     $("tf-seg").addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) setPaneTf(v); });
+    $("strategy-seg").addEventListener("click", (e) => {
+      const value = e.target.dataset && e.target.dataset.v;
+      if (!value || !["SMC", "BOS", "BBMA"].includes(value)) return;
+      G.strategy = value; LS.set("strategy", value); renderStrategySeg();
+      G.panes.forEach((p) => { paneHeader(p); markDirty(p); });
+      if (G.tab === "strategi") loadExtra(AP().sym, false); renderPanels();
+    });
     $("type-seg").addEventListener("click", (e) => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; const p = AP(); p.type = v; LS.set("type", v); savePanes(); paneHeader(p); renderTypeSeg(); markDirty(p); });
     $("src-seg").addEventListener("click", (e) => {
       const v = e.target.dataset && e.target.dataset.v; if (!v || e.target.disabled) return;
@@ -1081,13 +1141,13 @@
   }
 
   // ============================================================ PANELS (SMC / MTF / AI / STATUS)
-  const TABS = ["ringkas", "smc", "mtf", "flow", "event", "riwayat", "alert", "journal", "ai", "status"];
+  const TABS = ["ringkas", "strategi", "smc", "mtf", "flow", "event", "riwayat", "alert", "journal", "ai", "status"];
   function setTab(t) {
     if (!TABS.includes(t)) t = "ringkas";
     G.tab = t; LS.set("tab", t);
     $("side-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     TABS.forEach((x) => ($("tab-" + x).hidden = x !== t));
-    if (t === "event" || t === "riwayat") loadExtra(AP().sym, false);
+    if (t === "event" || t === "riwayat" || t === "strategi") loadExtra(AP().sym, false);
     renderPanels();
   }
   function renderPanels() {
@@ -1095,7 +1155,7 @@
     const t = G.tab;
     const ae = document.activeElement;
     if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && $("tab-" + t) && $("tab-" + t).contains(ae)) return;   // jangan hapus isian/kotak salin yang sedang dipakai
-    if (t === "ringkas") renderRingkas(); else if (t === "event") renderEvents(); else if (t === "riwayat") renderRiwayat(); else if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
+    if (t === "ringkas") renderRingkas(); else if (t === "strategi") renderStrategyPanel(); else if (t === "event") renderEvents(); else if (t === "riwayat") renderRiwayat(); else if (t === "smc") renderSmc(); else if (t === "mtf") renderMtf(); else if (t === "flow") renderFlow();
     else if (t === "alert") renderAlerts(); else if (t === "journal") renderJournal(); else if (t === "ai") renderAi(); else renderStatus();
   }
   const dirCls = (s) => (/bull/i.test(s || "") ? "up" : /bear/i.test(s || "") ? "dn" : "");
@@ -1289,9 +1349,9 @@
     const X = G.extra[sym] || (G.extra[sym] = {});
     if (X.busy || (X.done && !force)) return X;
     X.busy = true;
-    const [mon, jr] = await Promise.all([getJSON(`data/monitor_${sym}.json`).catch(() => null), getJSON(`data/journal_${sym}.json`).catch(() => null)]);
-    X.mon = mon; X.journal = jr; X.done = true; X.busy = false;
-    if (AP() && AP().sym === sym && (G.tab === "event" || G.tab === "riwayat")) renderPanels();
+    const [mon, jr, sj] = await Promise.all([getJSON(`data/monitor_${sym}.json`).catch(() => null), getJSON(`data/journal_${sym}.json`).catch(() => null), getJSON(`data/strategy_journal_${sym}.json`).catch(() => null)]);
+    X.mon = mon; X.journal = jr; X.strategyJournal = sj; X.done = true; X.busy = false;
+    if (AP() && AP().sym === sym && (G.tab === "event" || G.tab === "riwayat" || G.tab === "strategi")) renderPanels();
     return X;
   }
   function centerOnTime(t) {
@@ -1303,6 +1363,57 @@
   function jumpTf(tf, t) {
     const p = AP();
     if (tf && tf !== p.tf && tfsFor(p.sym).includes(tf)) { setPaneTf(tf); setTimeout(() => centerOnTime(t), 1500); } else centerOnTime(t);
+  }
+  function strategyStats(rows) {
+    const done = rows.filter((r) => r.status === "WIN" || r.status === "LOSS"), wins = done.filter((r) => r.result_r > 0);
+    const gw = wins.reduce((s, r) => s + r.result_r, 0), gl = -done.filter((r) => r.result_r < 0).reduce((s, r) => s + r.result_r, 0), net = gw - gl;
+    let eq = 0, peak = 0, dd = 0, loss = 0, maxLoss = 0;
+    done.slice().sort((a, b) => (a.exit_t || 0) - (b.exit_t || 0)).forEach((r) => { eq += r.result_r; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); loss = r.result_r < 0 ? loss + 1 : 0; maxLoss = Math.max(maxLoss, loss); });
+    return { total: rows.length, closed: done.length, open: rows.length - done.length, wr: done.length ? 100 * wins.length / done.length : null,
+      net, exp: done.length ? net / done.length : null, pf: gl ? gw / gl : null, dd, maxLoss };
+  }
+  function renderStrategyPanel() {
+    const p = AP(), el = $("tab-strategi"), pr = pairOf(p.sym), mode = G.strategy, allMeta = pr && pr.strategies || {}, meta = allMeta[mode.toLowerCase()] || {};
+    const X = G.extra[p.sym];
+    if (mode === "SMC") {
+      el.innerHTML = `<h3>Dashboard strategi · SMC canonical</h3><div class="big">${sigB("ANALYSIS")}</div>
+        <div class="note">SMC menampilkan fakta canonical tanpa keputusan BUY/SELL. Pilih <b>BOS</b> atau <b>BBMA</b> pada pemilih di atas chart untuk melihat sinyal dan rekap paper.</div>
+        <p class="muted">Pemilih hanya mengganti layer dan panel dashboard; logika SMC canonical tidak dihitung ulang atau diubah.</p>`;
+      return;
+    }
+    if (!X || !X.done) { el.innerHTML = `<h3>Dashboard strategi · ${esc(mode)}</h3><p class="muted">Memuat jurnal strategi…</p>`; loadExtra(p.sym, false); return; }
+    const J = X.strategyJournal, source = LS.get("strategy_source", "paper");
+    let rows = J && J.signals ? J.signals.filter((r) => r.family === mode && (source === "all" || r.source === source)) : [];
+    const st = strategyStats(rows), buySt = strategyStats(rows.filter((r) => r.signal === "BUY")), sellSt = strategyStats(rows.filter((r) => r.signal === "SELL")), d = digitsOf(p.sym, pr && pr.price);
+    let current = null, note = meta.note || "";
+    if (mode === "BOS") current = meta.latest_signal || null;
+    else current = (meta.timeframes || {})[p.tf] || null;
+    const curSignal = mode === "BBMA" ? (current && current.signal) : (meta.signal || "WAIT");
+    let h = `<h3>Dashboard strategi · ${esc(mode)} · ${esc(p.sym)}</h3>
+      <div class="big">${sigB(curSignal || "WAIT")}<span>${mode === "BBMA" && current && current.setup ? esc(current.setup) : ""}</span></div>
+      <div class="muted">Chart ${esc(p.tf)} · ${esc(note)}</div>`;
+    if (mode === "BOS") {
+      const rules = meta.rules || [];
+      h += rules.length ? `<h4>Aturan aktif</h4>` + rules.map((r) => `<div class="row"><span>${esc(r.key)}</span><span>${esc(r.tf)} · ${esc(r.scope)} · ${esc(r.status)}</span></div>`).join("") : `<div class="note warn">Tidak ada aturan BOS tervalidasi yang diaktifkan untuk pair ini.</div>`;
+      if (current) h += `<div class="note"><b>Sinyal terakhir ${esc(current.signal)} · ${esc(current.strategy)}</b><div>Entry ${fx(current.entry, d)} · SL ${fx(current.sl, d)} · TP ${fx(current.tp2, d)} · RR ${current.rr}</div><div class="muted">${wib(current.close_t, "full")} WIB · H4 aligned ${current.h4_aligned ? "ya" : "tidak"} · displacement ${current.displacement ? "ya" : "tidak"}</div></div>`;
+    } else if (current) {
+      const v = current.values || {};
+      h += `<div class="kv"><div><small>Setup saat ini</small><b>${esc(current.setup || "WAIT")}</b></div><div><small>Trend BBMA</small><b>${esc(current.trend || "-")}</b></div>
+        <div><small>BB upper / lower</small><b>${fx(v.bb_upper, d)} / ${fx(v.bb_lower, d)}</b></div><div><small>EMA50</small><b>${fx(v.ema50, d)}</b></div></div>`;
+    } else h += `<div class="note warn">BBMA tersedia pada M15, H1, dan H4. Pilih salah satu timeframe tersebut.</div>`;
+    h += `<h4>Rekap hasil ${source === "paper" ? "paper/forward" : source === "historical" ? "historis rekonstruksi" : "gabungan"}</h4>
+      <div class="btn-row"><select id="strat-source" aria-label="Sumber rekap"><option value="paper" ${source === "paper" ? "selected" : ""}>Paper/forward</option><option value="historical" ${source === "historical" ? "selected" : ""}>Historis rekonstruksi</option><option value="all" ${source === "all" ? "selected" : ""}>Gabungan</option></select><button type="button" class="btn ghost" id="strat-csv">⬇ CSV</button></div>
+      <div class="kv"><div><small>Sinyal (selesai/open)</small><b>${st.total} (${st.closed}/${st.open})</b></div><div><small>Win rate</small><b>${st.wr == null ? "-" : st.wr.toFixed(1) + "%"}</b></div>
+      <div><small>Net / Expectancy</small><b class="${st.net >= 0 ? "up" : "dn"}">${st.net.toFixed(2)}R / ${st.exp == null ? "-" : st.exp.toFixed(3) + "R"}</b></div><div><small>PF / Max DD</small><b>${st.pf == null ? "-" : st.pf.toFixed(2)} / <span class="dn">${st.dd.toFixed(2)}R</span></b></div></div>
+      <div class="row"><span>Losing streak maksimum</span><span>${st.maxLoss}</span></div>
+      <div class="row"><span>BUY: sinyal / win rate / Net R</span><span>${buySt.total} / ${buySt.wr == null ? "-" : buySt.wr.toFixed(1) + "%"} / <b class="${buySt.net >= 0 ? "up" : "dn"}">${buySt.net.toFixed(2)}R</b></span></div>
+      <div class="row"><span>SELL: sinyal / win rate / Net R</span><span>${sellSt.total} / ${sellSt.wr == null ? "-" : sellSt.wr.toFixed(1) + "%"} / <b class="${sellSt.net >= 0 ? "up" : "dn"}">${sellSt.net.toFixed(2)}R</b></span></div>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>WIB</th><th>Strategi</th><th>Sinyal</th><th>Entry/SL/TP</th><th>Hasil</th></tr></thead><tbody>${rows.slice().reverse().slice(0, 150).map((r) => `<tr class="click" data-t="${r.t}" data-tf="${esc(r.tf)}"><td>${wib(r.close_t, "full")}</td><td>${esc(r.strategy)}<div class="muted">${esc(r.model || r.setup || "")}</div></td><td>${sigB(r.signal)}</td><td>${fx(r.entry, d)}<div class="muted">${fx(r.sl, d)} / ${fx(r.tp2, d)}</div></td><td>${r.status === "OPEN" ? '<span class="muted">OPEN</span>' : `<b class="${r.result_r > 0 ? "up" : "dn"}">${r.result_r > 0 ? "+" : ""}${r.result_r}R</b>${r.ambig ? " ⚠" : ""}`}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Belum ada sinyal untuk filter ini.</p>`}
+      <div class="note warn">Paper journal memakai OHLC close dari provider; spread, slippage, komisi, dan urutan tick tidak tersedia. Jika SL dan TP tersentuh pada candle yang sama, hasil dihitung LOSS.</div>`;
+    el.innerHTML = h;
+    $("strat-source").addEventListener("change", (e) => { LS.set("strategy_source", e.target.value); renderStrategyPanel(); });
+    $("strat-csv").addEventListener("click", () => csvDl(`strategi_${p.sym}_${mode}_${source}.csv`, ["waktu_wib", "symbol", "family", "strategy", "tf", "signal", "entry", "sl", "tp", "rr", "source", "status", "result_r", "ambig"], rows.map((r) => [wib(r.close_t, "full"), r.symbol, r.family, r.strategy, r.tf, r.signal, r.entry, r.sl, r.tp2, r.rr, r.source, r.status, r.result_r, r.ambig])));
+    el.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => jumpTf(tr.dataset.tf, +tr.dataset.t)));
   }
   function renderRingkas() {
     const p = AP(), el = $("tab-ringkas"), pr = pairOf(p.sym); if (!pr) return;
@@ -1443,7 +1554,7 @@
       const changed = st.updated_ts !== G.lastTs;
       G.st = st; G.lastTs = st.updated_ts;
       if (first) {
-        buildPanes(); renderLayoutSeg(); renderWatch(); syncMini(); setTab(G.tab);
+        buildPanes(); renderLayoutSeg(); renderStrategySeg(); renderWatch(); syncMini(); setTab(G.tab);
         await Promise.all(G.panes.map((p) => loadPane(p)));
         onActiveChanged();
       } else if (changed) {
@@ -1479,3 +1590,4 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   window.__GT = G;   // debug di konsol
 })();
+
