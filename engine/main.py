@@ -39,6 +39,7 @@ from orderflow import book_metrics, flow_summary, trade_metrics
 from poi_journal import PoiJournal
 from resample import TF_SEC, closed_only, resample, upsert
 from smc_dashboard import analyze_symbol as analyze_smc_symbol, apply_to_dashboard
+from strategy_signals import StrategyJournal, build_strategy_bundle
 from telegram_notify import send_message, send_photo
 from trading_rules import account_risk_snapshot, position_risk_pct
 
@@ -349,6 +350,16 @@ class Engine:
             err = (canonical.get("errors") or {}).get(tf)
             tfs[tf] = apply_to_dashboard(tfs[tf], snap, closed[tf], err)
 
+        # Unified strategy dashboard.  This layer only consumes the existing
+        # SMC output and closed candles; the canonical analyzers remain untouched.
+        strategies = build_strategy_bundle(sym, tfs, closed, d)
+        strategy_journal = StrategyJournal(self.store, sym)
+        strategy_journal.merge(strategies["signals"], self.now)
+        strategy_journal.update(closed)
+        strategy_journal.save()
+        strategy_pub = strategy_journal.public(self.now)
+        jsave(os.path.join(self.site, "data", f"strategy_journal_{sym}.json"), strategy_pub)
+
         ov = {
             "signal": "ANALYSIS", "setup": None, "pending": None, "entries": [],
             "reasons": [],
@@ -441,6 +452,7 @@ class Engine:
                 **{k: ph.get(k, []) for k in ("fvg", "ob", "fvg_mit", "ob_mit")},
                 "setup": a.get("setup") if config.SIGNALS_ON else None,
                 "signal": a.get("signal") if config.SIGNALS_ON else None,
+                "strategies": strategies["charts"].get(tf, {}),
                 "mode": config.SIGNAL_MODE})
             self.render_png(sym, tf, stores[tf], dict(a, **ph), series[tf], d, market)
 
@@ -468,6 +480,8 @@ class Engine:
                     "quarterly_context": canonical.get("quarterly_context"),
                     "prompt": canonical.get("prompt"),
                 },
+                "strategies": strategies["summary"],
+                "strategy_journal": strategy_pub["stats"],
                 "ai": canonical.get("ai"), "risk": risk_state, **extra}
         if config.SIGNALS_ON:
             self.alerts(sym, pair, new_setups, new_entries, jr.closed_now)
@@ -872,7 +886,7 @@ class Engine:
             self.warnings.append(f"Engine sempat tidak berjalan ±{gap_now:.0f} menit sebelum run ini "
                                  f"(trigger sekarang: {trig}). Cek scheduler / watchdog Cloudflare.")
         st = {
-            "version": 24, "engine_version": config.ENGINE_VERSION, "mode": config.SIGNAL_MODE,
+            "version": 25, "engine_version": config.ENGINE_VERSION, "mode": config.SIGNAL_MODE,
             "updated_ts": self.now, "telegram_ok": self.tg_ok,
             "ai": {"enabled": config.AI_ENABLED, "status": config.AI_STATUS,
                    "note": "Prompt dibuat lokal; tidak ada request ke model AI."},
@@ -902,6 +916,11 @@ class Engine:
                          "max_consecutive_losses": config.MAX_CONSECUTIVE_LOSSES,
                          "tp1_close_pct": config.TP1_CLOSE_PCT * 100,
                          "be_trigger_r": config.BE_TRIGGER_R},
+            "dashboard_modes": {
+                "default": "SMC", "available": ["SMC", "BOS", "BBMA"],
+                "paper_only": ["BOS", "BBMA"],
+                "note": "Selector visual/strategy; SMC canonical tidak diubah.",
+            },
             "backfill": {"fx_requests": bf.get("_fx_req", 0), "fx_budget": backfill.FX_BUDGET,
                          "done": {s: all(v.get("done") for v in bf.get(s, {}).values()) if bf.get(s) else False
                                   for s in pairs}},
@@ -950,4 +969,5 @@ if __name__ == "__main__":
     ap.add_argument("--site", default="../_site")
     a = ap.parse_args()
     Engine(a.store, a.site).run()
+
 

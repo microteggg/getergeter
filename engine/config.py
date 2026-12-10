@@ -89,7 +89,7 @@ LARGE_TRADE_USD = float(_get("LARGE_TRADE_USD", "0"))
 STORE_LIMIT = {"M1": 4400, "M5": 6000, "M15": 4000, "H1": 4000, "H4": 3000, "D": 2000, "W": 1000}
 CHART_BARS = dict(STORE_LIMIT)
 JOURNAL_SETUP_LIMIT = int(_get("JOURNAL_SETUP_LIMIT", "3000"))   # per TF; entry tidak dibatasi
-ENGINE_VERSION = "v24-smc-canonical-ai-off"
+ENGINE_VERSION = "v25-unified-strategy-dashboard"
 
 # ---------- Strategi top-down ----------
 # Preset canonical smc-prompt intraday: D / H1 / M15.
@@ -270,4 +270,5 @@ def digits(symbol, price=None):
         return 2
     p = abs(price)
     return 2 if p >= 100 else 3 if p >= 10 else 4 if p >= 1 else 5 if p >= 0.01 else 7
+
 
